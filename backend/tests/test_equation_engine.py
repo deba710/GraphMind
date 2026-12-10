@@ -180,3 +180,13 @@ def test_large_values_are_handled(engine):
         point["y"] is None or math.isfinite(point["y"])
         for point in result
     )
+
+def test_hidden_vertical_asymptote(engine):
+    result = engine.generate_coordinates(
+        "1/(x-0.1)", -1, 1, 5
+    )
+
+    assert any(
+        point["y"] is None
+        for point in result
+    )
