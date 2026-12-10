@@ -86,3 +86,30 @@ def test_implicit_multiplication_between_parentheses():
     assert result[0]["y"] == 2
     assert result[1]["y"] == 6
     assert result[2]["y"] == 12
+
+def test_caret_exponent_notation():
+    engine = EquationEngine()
+    result = engine.generate_coordinates("x^2", 0, 2, 3)
+
+    assert [point["y"] for point in result] == [0, 1, 4]
+
+
+def test_uppercase_equation_label():
+    engine = EquationEngine()
+    result = engine.generate_coordinates("Y = x^2", 0, 2, 3)
+
+    assert [point["y"] for point in result] == [0, 1, 4]
+
+
+def test_equation_with_extra_spaces():
+    engine = EquationEngine()
+    result = engine.generate_coordinates("y   =   2x + 3", 0, 2, 3)
+
+    assert [point["y"] for point in result] == [3, 5, 7]
+
+
+def test_scientific_notation():
+    engine = EquationEngine()
+    result = engine.generate_coordinates("2e-3*x", 0, 2, 3)
+
+    assert [point["y"] for point in result] == [0, 0.002, 0.004]

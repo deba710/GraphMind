@@ -5,6 +5,7 @@ import math
 
 
 class EquationEngine:
+
     ALLOWED_FUNCTIONS = {
         "sin": math.sin,
         "cos": math.cos,
@@ -21,19 +22,30 @@ class EquationEngine:
     }
 
     def evaluate_node(self, node, x):
+
+        # Numerical constants
         if isinstance(node, ast.Constant):
-            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            if isinstance(node.value, bool) or not isinstance(
+                node.value, (int, float)
+            ):
                 raise ValueError("Only numerical constants are allowed.")
+
             return node.value
 
+        # Variables and constants
         if isinstance(node, ast.Name):
+
             if node.id == "x":
                 return x
+
             if node.id in self.ALLOWED_CONSTANTS:
                 return self.ALLOWED_CONSTANTS[node.id]
+
             raise ValueError(f"Unknown variable or constant: {node.id}")
 
+        # Binary operations
         if isinstance(node, ast.BinOp):
+
             left = self.evaluate_node(node.left, x)
             right = self.evaluate_node(node.right, x)
 
@@ -53,17 +65,22 @@ class EquationEngine:
 
             return operation(left, right)
 
+        # Unary operations (+x and -x)
         if isinstance(node, ast.UnaryOp):
+
             value = self.evaluate_node(node.operand, x)
 
             if isinstance(node.op, ast.UAdd):
                 return value
+
             if isinstance(node.op, ast.USub):
                 return -value
 
             raise ValueError("Unsupported unary operator.")
 
+        # Mathematical functions
         if isinstance(node, ast.Call):
+
             if not isinstance(node.func, ast.Name):
                 raise ValueError("Invalid function call.")
 
@@ -73,20 +90,33 @@ class EquationEngine:
                 raise ValueError(f"Unsupported function: {node.func.id}")
 
             if node.keywords or len(node.args) != 1:
-                raise ValueError("Functions must have exactly one argument.")
+                raise ValueError(
+                    "Functions must have exactly one argument."
+                )
 
             argument = self.evaluate_node(node.args[0], x)
+
             return function(argument)
 
         raise ValueError("Unsupported expression.")
 
     def add_implicit_multiplication(self, equation):
-        pattern = r"\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|\*\*|.)"
+
+        pattern = (
+            r"\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+            r"|[A-Za-z_]\w*|\*\*|.)"
+        )
+
         tokens = re.findall(pattern, equation)
 
         result = []
 
+        number_pattern = (
+            r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+        )
+
         for i, token in enumerate(tokens):
+
             result.append(token)
 
             if i == len(tokens) - 1:
@@ -94,16 +124,29 @@ class EquationEngine:
 
             next_token = tokens[i + 1]
 
-            left_is_number = bool(re.fullmatch(
-                r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", token
-            ))
-            left_is_name = bool(re.fullmatch(r"[A-Za-z_]\w*", token))
+            left_is_number = bool(
+                re.fullmatch(number_pattern, token)
+            )
+
+            left_is_name = bool(
+                re.fullmatch(r"[A-Za-z_]\w*", token)
+            )
+
             left_is_closing = token == ")"
 
-            right_is_name = bool(re.fullmatch(r"[A-Za-z_]\w*", next_token))
+            right_is_name = bool(
+                re.fullmatch(r"[A-Za-z_]\w*", next_token)
+            )
+
             right_is_opening = next_token == "("
 
-            if left_is_number and (right_is_name or right_is_opening):
+            right_is_number = bool(
+                re.fullmatch(number_pattern, next_token)
+            )
+
+            if left_is_number and (
+                right_is_name or right_is_opening
+            ):
                 result.append("*")
 
             elif left_is_name and right_is_opening:
@@ -111,49 +154,68 @@ class EquationEngine:
                     result.append("*")
 
             elif left_is_closing and (
-                right_is_name or right_is_opening or
-                bool(re.fullmatch(
-                    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?",
-                    next_token
-                ))
+                right_is_name or right_is_opening or right_is_number
             ):
                 result.append("*")
 
         return "".join(result)
 
     def parse_equation(self, equation):
-        equation = equation.strip().replace("^", "**")
 
-        if equation.startswith("y="):
-            equation = equation[2:].strip()
-        elif equation.startswith("y ="):
-            equation = equation[3:].strip()
+        equation = equation.strip()
+
+        # Remove optional equation label: y= or Y =
+        equation = re.sub(
+            r"^[yY]\s*=\s*",
+            "",
+            equation
+        )
+
+        # Convert ^ into Python's exponent operator **
+        equation = equation.replace("^", "**")
 
         if not equation:
             raise ValueError("Equation cannot be empty.")
 
+        # Add implicit multiplication
         equation = self.add_implicit_multiplication(equation)
 
         try:
             tree = ast.parse(equation, mode="eval")
+
         except SyntaxError as exc:
-            raise ValueError("Invalid mathematical expression.") from exc
+            raise ValueError(
+                "Invalid mathematical expression."
+            ) from exc
 
         return tree.body
 
-    def generate_coordinates(self, equation, x_min, x_max, samples):
+    def generate_coordinates(
+        self,
+        equation,
+        x_min,
+        x_max,
+        samples
+    ):
+
         if x_min >= x_max:
-            raise ValueError("x_min must be smaller than x_max.")
+            raise ValueError(
+                "x_min must be smaller than x_max."
+            )
 
         if not 2 <= samples <= 10000:
-            raise ValueError("Samples must be between 2 and 10000.")
+            raise ValueError(
+                "Samples must be between 2 and 10000."
+            )
 
         expression = self.parse_equation(equation)
 
         coordinates = []
+
         step = (x_max - x_min) / (samples - 1)
 
         for i in range(samples):
+
             x = x_min + i * step
 
             try:
@@ -162,8 +224,12 @@ class EquationEngine:
                 if not math.isfinite(y):
                     y = None
 
-            except (ValueError, TypeError, OverflowError,
-                    ZeroDivisionError):
+            except (
+                ValueError,
+                TypeError,
+                OverflowError,
+                ZeroDivisionError
+            ):
                 y = None
 
             coordinates.append({
