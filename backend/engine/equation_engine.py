@@ -1,4 +1,5 @@
 
+import re
 import ast
 import math
 
@@ -79,6 +80,47 @@ class EquationEngine:
 
         raise ValueError("Unsupported expression.")
 
+    def add_implicit_multiplication(self, equation):
+        pattern = r"\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|\*\*|.)"
+        tokens = re.findall(pattern, equation)
+
+        result = []
+
+        for i, token in enumerate(tokens):
+            result.append(token)
+
+            if i == len(tokens) - 1:
+                continue
+
+            next_token = tokens[i + 1]
+
+            left_is_number = bool(re.fullmatch(
+                r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", token
+            ))
+            left_is_name = bool(re.fullmatch(r"[A-Za-z_]\w*", token))
+            left_is_closing = token == ")"
+
+            right_is_name = bool(re.fullmatch(r"[A-Za-z_]\w*", next_token))
+            right_is_opening = next_token == "("
+
+            if left_is_number and (right_is_name or right_is_opening):
+                result.append("*")
+
+            elif left_is_name and right_is_opening:
+                if token not in self.ALLOWED_FUNCTIONS:
+                    result.append("*")
+
+            elif left_is_closing and (
+                right_is_name or right_is_opening or
+                bool(re.fullmatch(
+                    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?",
+                    next_token
+                ))
+            ):
+                result.append("*")
+
+        return "".join(result)
+
     def parse_equation(self, equation):
         equation = equation.strip().replace("^", "**")
 
@@ -89,6 +131,8 @@ class EquationEngine:
 
         if not equation:
             raise ValueError("Equation cannot be empty.")
+
+        equation = self.add_implicit_multiplication(equation)
 
         try:
             tree = ast.parse(equation, mode="eval")
