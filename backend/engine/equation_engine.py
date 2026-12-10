@@ -23,7 +23,6 @@ class EquationEngine:
 
     def evaluate_node(self, node, x):
 
-        # Numerical constants
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(
                 node.value, (int, float)
@@ -32,7 +31,6 @@ class EquationEngine:
 
             return node.value
 
-        # Variables and constants
         if isinstance(node, ast.Name):
 
             if node.id == "x":
@@ -43,7 +41,6 @@ class EquationEngine:
 
             raise ValueError(f"Unknown variable or constant: {node.id}")
 
-        # Binary operations
         if isinstance(node, ast.BinOp):
 
             left = self.evaluate_node(node.left, x)
@@ -65,7 +62,6 @@ class EquationEngine:
 
             return operation(left, right)
 
-        # Unary operations (+x and -x)
         if isinstance(node, ast.UnaryOp):
 
             value = self.evaluate_node(node.operand, x)
@@ -78,7 +74,6 @@ class EquationEngine:
 
             raise ValueError("Unsupported unary operator.")
 
-        # Mathematical functions
         if isinstance(node, ast.Call):
 
             if not isinstance(node.func, ast.Name):
@@ -97,6 +92,73 @@ class EquationEngine:
             argument = self.evaluate_node(node.args[0], x)
 
             return function(argument)
+
+        raise ValueError("Unsupported expression.")
+
+    def validate_expression(self, node):
+
+        if isinstance(node, ast.Constant):
+
+            if isinstance(node.value, bool) or not isinstance(
+                node.value, (int, float)
+            ):
+                raise ValueError("Only numerical constants are allowed.")
+
+            return
+
+        if isinstance(node, ast.Name):
+
+            if node.id != "x" and node.id not in self.ALLOWED_CONSTANTS:
+                raise ValueError(
+                    f"Unknown variable or constant: {node.id}"
+                )
+
+            return
+
+        if isinstance(node, ast.BinOp):
+
+            allowed_operators = (
+                ast.Add,
+                ast.Sub,
+                ast.Mult,
+                ast.Div,
+                ast.Pow,
+                ast.Mod,
+            )
+
+            if not isinstance(node.op, allowed_operators):
+                raise ValueError("Unsupported mathematical operator.")
+
+            self.validate_expression(node.left)
+            self.validate_expression(node.right)
+
+            return
+
+        if isinstance(node, ast.UnaryOp):
+
+            if not isinstance(node.op, (ast.UAdd, ast.USub)):
+                raise ValueError("Unsupported unary operator.")
+
+            self.validate_expression(node.operand)
+
+            return
+
+        if isinstance(node, ast.Call):
+
+            if not isinstance(node.func, ast.Name):
+                raise ValueError("Invalid function call.")
+
+            if node.func.id not in self.ALLOWED_FUNCTIONS:
+                raise ValueError(f"Unsupported function: {node.func.id}")
+
+            if node.keywords or len(node.args) != 1:
+                raise ValueError(
+                    "Functions must have exactly one argument."
+                )
+
+            self.validate_expression(node.args[0])
+
+            return
 
         raise ValueError("Unsupported expression.")
 
@@ -150,6 +212,7 @@ class EquationEngine:
                 result.append("*")
 
             elif left_is_name and right_is_opening:
+
                 if token not in self.ALLOWED_FUNCTIONS:
                     result.append("*")
 
@@ -164,20 +227,17 @@ class EquationEngine:
 
         equation = equation.strip()
 
-        # Remove optional equation label: y= or Y =
         equation = re.sub(
             r"^[yY]\s*=\s*",
             "",
             equation
         )
 
-        # Convert ^ into Python's exponent operator **
         equation = equation.replace("^", "**")
 
         if not equation:
             raise ValueError("Equation cannot be empty.")
 
-        # Add implicit multiplication
         equation = self.add_implicit_multiplication(equation)
 
         try:
@@ -187,6 +247,8 @@ class EquationEngine:
             raise ValueError(
                 "Invalid mathematical expression."
             ) from exc
+
+        self.validate_expression(tree.body)
 
         return tree.body
 

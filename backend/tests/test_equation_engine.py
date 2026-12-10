@@ -1,4 +1,4 @@
-
+import math
 import pytest
 
 from engine.equation_engine import EquationEngine
@@ -113,3 +113,48 @@ def test_scientific_notation():
     result = engine.generate_coordinates("2e-3*x", 0, 2, 3)
 
     assert [point["y"] for point in result] == [0, 0.002, 0.004]
+def test_unknown_variable_is_rejected(engine):
+    with pytest.raises(ValueError):
+        engine.generate_coordinates("x + y", -1, 1, 3)
+
+
+def test_unsupported_python_import_is_rejected(engine):
+    with pytest.raises(ValueError):
+        engine.generate_coordinates(
+            "__import__('os')", -1, 1, 3
+        )
+
+
+def test_function_without_argument_is_rejected(engine):
+    with pytest.raises(ValueError):
+        engine.generate_coordinates("sin()", -1, 1, 3)
+
+
+def test_function_with_multiple_arguments_is_rejected(engine):
+    with pytest.raises(ValueError):
+        engine.generate_coordinates("sin(x, 2)", -1, 1, 3)
+
+def test_sqrt_negative_value_returns_none(engine):
+    result = engine.generate_coordinates("sqrt(x)", -1, 1, 3)
+
+    assert result[0]["y"] is None
+    assert result[1]["y"] == 0
+    assert result[2]["y"] == 1
+
+
+def test_log_zero_returns_none(engine):
+    result = engine.generate_coordinates("log(x)", 0, 2, 3)
+
+    assert result[0]["y"] is None
+    assert result[1]["y"] == 0
+    assert result[2]["y"] is not None
+
+
+def test_tan_large_value_is_handled(engine):
+    result = engine.generate_coordinates("tan(x)", 0, 2, 3)
+
+    assert len(result) == 3
+    assert all(
+        point["y"] is None or math.isfinite(point["y"])
+        for point in result
+    )
