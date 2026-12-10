@@ -158,3 +158,25 @@ def test_tan_large_value_is_handled(engine):
         point["y"] is None or math.isfinite(point["y"])
         for point in result
     )
+
+def test_division_by_zero_creates_gap(engine):
+    result = engine.generate_coordinates("1/x", -1, 1, 5)
+
+    assert result[2]["y"] is None
+
+
+def test_large_values_are_handled(engine):
+    result = engine.generate_coordinates("x**100", 0, 10, 5)
+
+    assert len(result) == 5
+    assert all(
+        point["y"] is None or math.isfinite(point["y"])
+        for point in result
+    )
+
+
+    assert len(result) == 5
+    assert all(
+        point["y"] is None or math.isfinite(point["y"])
+        for point in result
+    )
