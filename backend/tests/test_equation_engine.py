@@ -190,3 +190,29 @@ def test_hidden_vertical_asymptote(engine):
         point["y"] is None
         for point in result
     )
+
+def test_adaptive_sampling_adds_points_for_curved_graph(engine):
+    result = engine.generate_coordinates(
+        "x**2",
+        -1,
+        1,
+        3,
+        adaptive=True
+    )
+
+    assert len(result) > 3
+    assert result[0]["x"] == -1
+    assert result[-1]["x"] == 1
+
+    assert len(result) > 3
+
+
+def test_linear_graph_does_not_need_extra_points(engine):
+    result = engine.generate_coordinates(
+        "2*x+1",
+        -1,
+        1,
+        3
+    )
+
+    assert len(result) == 3

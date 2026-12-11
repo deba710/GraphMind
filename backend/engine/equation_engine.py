@@ -36,6 +36,12 @@ class EquationEngine:
         ast.USub: operator.neg,
     }
 
+    # Adaptive sampling configuration
+    MAX_ADAPTIVE_DEPTH = 8
+    MAX_COORDINATES = 50000
+    ABSOLUTE_TOLERANCE = 0.01
+    RELATIVE_TOLERANCE = 0.01
+
     def evaluate_node(self, node, x):
 
         if isinstance(node, ast.Constant):
@@ -195,11 +201,13 @@ class EquationEngine:
                 right = x_values[index + 1]
 
                 try:
-                    left_value = self.evaluate_node(denominator, left)
-                    right_value = self.evaluate_node(denominator, right)
+                    left_value = float(
+                        self.evaluate_node(denominator, left)
+                    )
 
-                    left_value = float(left_value)
-                    right_value = float(right_value)
+                    right_value = float(
+                        self.evaluate_node(denominator, right)
+                    )
 
                 except (
                     ValueError,
@@ -233,6 +241,7 @@ class EquationEngine:
                         middle_value = float(
                             self.evaluate_node(denominator, middle)
                         )
+
                     except (
                         ValueError,
                         TypeError,
@@ -256,12 +265,118 @@ class EquationEngine:
 
         return roots
 
+    def safe_evaluate(self, expression, x):
+
+        try:
+            y = float(self.evaluate_node(expression, x))
+
+            if not math.isfinite(y):
+                return None
+
+            return y
+
+        except (
+            ValueError,
+            TypeError,
+            ZeroDivisionError,
+            OverflowError
+        ):
+            return None
+
+    def refine_interval(
+        self,
+        expression,
+        x1,
+        y1,
+        x2,
+        y2,
+        depth,
+        budget
+    ):
+
+        # Stop if the interval cannot be evaluated safely.
+        if y1 is None or y2 is None:
+            return []
+
+        # Stop at the maximum recursion depth.
+        if depth >= self.MAX_ADAPTIVE_DEPTH:
+            return []
+
+        # Stop when the coordinate budget is exhausted.
+        if budget[0] >= self.MAX_COORDINATES:
+            return []
+
+        midpoint_x = (x1 + x2) / 2
+
+        # Avoid floating-point intervals that cannot be subdivided.
+        if midpoint_x == x1 or midpoint_x == x2:
+            return []
+
+        midpoint_y = self.safe_evaluate(expression, midpoint_x)
+
+        if midpoint_y is None:
+            return []
+
+        # Estimate the midpoint value on a straight line.
+        expected_y = (y1 + y2) / 2
+
+        # Measure how much the actual curve bends away
+        # from the straight-line approximation.
+        error = abs(midpoint_y - expected_y)
+
+        scale = max(
+            abs(y1),
+            abs(y2),
+            abs(midpoint_y),
+            1.0
+        )
+
+        allowed_error = (
+            self.ABSOLUTE_TOLERANCE
+            + self.RELATIVE_TOLERANCE * scale
+        )
+
+        # No further subdivision is needed.
+        if error <= allowed_error:
+            return []
+
+        budget[0] += 1
+
+        # Recursively inspect both halves of the interval.
+        left_points = self.refine_interval(
+            expression,
+            x1,
+            y1,
+            midpoint_x,
+            midpoint_y,
+            depth + 1,
+            budget
+        )
+
+        right_points = self.refine_interval(
+            expression,
+            midpoint_x,
+            midpoint_y,
+            x2,
+            y2,
+            depth + 1,
+            budget
+        )
+
+        return left_points + [
+            {
+                "x": round(float(midpoint_x), 8),
+                "y": round(midpoint_y, 8)
+            }
+        ] + right_points
+
     def generate_coordinates(
         self,
         equation,
         x_min=-10,
         x_max=10,
-        samples=100
+        samples=100,
+        adaptive=False
     ):
 
         if not math.isfinite(float(x_min)):
@@ -288,46 +403,77 @@ class EquationEngine:
             for index in range(samples)
         ]
 
+        # Find denominator roots before adaptive sampling.
         denominator_roots = self.find_denominator_roots(
             expression,
             x_values
         )
 
-        coordinates = []
+        # Add detected discontinuities to the sampling positions.
+        all_x_values = sorted(set(x_values + denominator_roots))
 
-        for x in x_values:
+        base_points = []
 
-            try:
-                y = float(self.evaluate_node(expression, x))
+        for x in all_x_values:
 
-                if not math.isfinite(y):
-                    y = None
-                else:
-                    y = round(y, 8)
+            y = self.safe_evaluate(expression, x)
 
-            except (
-                ValueError,
-                TypeError,
-                ZeroDivisionError,
-                OverflowError
-            ):
-                y = None
-
-            coordinates.append({
-                "x": round(float(x), 8),
+            base_points.append({
+                "x": float(x),
                 "y": y
             })
 
-        for root in denominator_roots:
-            coordinates.append({
-                "x": round(float(root), 8),
-                "y": None
-            })
+               # Adaptive refinement is optional.
+        if adaptive:
+            adaptive_points = []
+            budget = [len(base_points)]
 
-        coordinates.sort(key=lambda point: point["x"])
+            for index in range(len(base_points) - 1):
+                left = base_points[index]
+                right = base_points[index + 1]
+
+                new_points = self.refine_interval(
+                    expression,
+                    left["x"],
+                    left["y"],
+                    right["x"],
+                    right["y"],
+                    0,
+                    budget
+                )
+
+                adaptive_points.extend(new_points)
+
+            all_points = base_points + adaptive_points
+
+        else:
+            # Preserve the original requested sample positions.
+            all_points = base_points
+
+        all_points.sort(key=lambda point: point["x"])
+
+        coordinates = []
+        seen_x_values = set()
+
+        for point in all_points:
+            rounded_x = round(point["x"], 8)
+
+            if rounded_x in seen_x_values:
+                continue
+
+            seen_x_values.add(rounded_x)
+
+            coordinates.append({
+                "x": rounded_x,
+                "y": (
+                    None
+                    if point["y"] is None
+                    else round(point["y"], 8)
+                )
+            })
 
         return coordinates
 
 
-# This instance is imported by main.py.
+# Shared engine instance used by main.py.
 equation_engine = EquationEngine()
