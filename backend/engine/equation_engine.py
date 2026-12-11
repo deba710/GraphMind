@@ -42,6 +42,10 @@ class EquationEngine:
     ABSOLUTE_TOLERANCE = 0.01
     RELATIVE_TOLERANCE = 0.01
 
+    # Numerical root detection configuration
+    ROOT_SEARCH_SUBDIVISIONS = 8
+    ROOT_TOLERANCE = 1e-10
+
     def evaluate_node(self, node, x):
 
         if isinstance(node, ast.Constant):
@@ -182,6 +186,104 @@ class EquationEngine:
 
         return tree.body
 
+    def safe_denominator_evaluate(self, denominator, x):
+
+        try:
+            value = float(self.evaluate_node(denominator, x))
+
+            if not math.isfinite(value):
+                return None
+
+            return value
+
+        except (
+            ValueError,
+            TypeError,
+            ZeroDivisionError,
+            OverflowError
+        ):
+            return None
+
+    def minimize_absolute_denominator(
+        self,
+        denominator,
+        left,
+        right
+    ):
+
+        # Golden-section search minimizes the absolute denominator.
+        ratio = (math.sqrt(5) - 1) / 2
+
+        first = right - ratio * (right - left)
+        second = left + ratio * (right - left)
+
+        first_value = self.safe_denominator_evaluate(
+            denominator, first
+        )
+
+        second_value = self.safe_denominator_evaluate(
+            denominator, second
+        )
+
+        if first_value is None or second_value is None:
+            return None
+
+        first_value = abs(first_value)
+        second_value = abs(second_value)
+
+        for _ in range(80):
+
+            if first_value <= second_value:
+
+                right = second
+                second = first
+                second_value = first_value
+
+                first = right - ratio * (right - left)
+
+                value = self.safe_denominator_evaluate(
+                    denominator, first
+                )
+
+                if value is None:
+                    return None
+
+                first_value = abs(value)
+
+            else:
+
+                left = first
+                first = second
+                first_value = second_value
+
+                second = left + ratio * (right - left)
+
+                value = self.safe_denominator_evaluate(
+                    denominator, second
+                )
+
+                if value is None:
+                    return None
+
+                second_value = abs(value)
+
+        candidates = [
+            (first, first_value),
+            (second, second_value),
+            (
+                (left + right) / 2,
+                abs(
+                    self.safe_denominator_evaluate(
+                        denominator,
+                        (left + right) / 2
+                    )
+                    or 0.0
+                )
+            )
+        ]
+
+        return min(candidates, key=lambda item: item[1])
+
     def find_denominator_roots(self, expression, x_values):
 
         denominator_nodes = [
@@ -200,70 +302,128 @@ class EquationEngine:
                 left = x_values[index]
                 right = x_values[index + 1]
 
-                try:
-                    left_value = float(
-                        self.evaluate_node(denominator, left)
+                subdivisions = self.ROOT_SEARCH_SUBDIVISIONS
+
+                search_x = [
+                    left + (right - left) * step / subdivisions
+                    for step in range(subdivisions + 1)
+                ]
+
+                search_values = [
+                    self.safe_denominator_evaluate(
+                        denominator, x
                     )
+                    for x in search_x
+                ]
 
-                    right_value = float(
-                        self.evaluate_node(denominator, right)
-                    )
+                # Detect roots exactly at sampled positions.
+                for x, value in zip(search_x, search_values):
 
-                except (
-                    ValueError,
-                    TypeError,
-                    ZeroDivisionError,
-                    OverflowError
-                ):
-                    continue
+                    if value == 0:
+                        roots.append(x)
 
-                if not math.isfinite(left_value):
-                    continue
+                # Detect roots where the denominator changes sign.
+                for sub_index in range(subdivisions):
 
-                if not math.isfinite(right_value):
-                    continue
+                    low = search_x[sub_index]
+                    high = search_x[sub_index + 1]
 
-                if left_value == 0 or right_value == 0:
-                    continue
+                    low_value = search_values[sub_index]
+                    high_value = search_values[sub_index + 1]
 
-                if left_value * right_value >= 0:
-                    continue
+                    if low_value is None or high_value is None:
+                        continue
 
-                low = left
-                high = right
-                low_value = left_value
+                    if low_value == 0 or high_value == 0:
+                        continue
 
-                for _ in range(60):
+                    if low_value * high_value >= 0:
+                        continue
 
-                    middle = (low + high) / 2
+                    for _ in range(60):
 
-                    try:
-                        middle_value = float(
-                            self.evaluate_node(denominator, middle)
+                        middle = (low + high) / 2
+
+                        middle_value = self.safe_denominator_evaluate(
+                            denominator, middle
                         )
 
-                    except (
-                        ValueError,
-                        TypeError,
-                        ZeroDivisionError,
-                        OverflowError
+                        if middle_value is None:
+                            break
+
+                        if middle_value == 0:
+                            low = middle
+                            high = middle
+                            break
+
+                        if low_value * middle_value < 0:
+                            high = middle
+                        else:
+                            low = middle
+                            low_value = middle_value
+
+                    roots.append((low + high) / 2)
+
+                # Detect roots that touch zero without changing sign.
+                for sub_index in range(1, subdivisions):
+
+                    previous_value = search_values[sub_index - 1]
+                    current_value = search_values[sub_index]
+                    next_value = search_values[sub_index + 1]
+
+                    if (
+                        previous_value is None
+                        or current_value is None
+                        or next_value is None
                     ):
-                        break
+                        continue
 
-                    if middle_value == 0:
-                        low = middle
-                        high = middle
-                        break
+                    previous_abs = abs(previous_value)
+                    current_abs = abs(current_value)
+                    next_abs = abs(next_value)
 
-                    if low_value * middle_value < 0:
-                        high = middle
-                    else:
-                        low = middle
-                        low_value = middle_value
+                    if not (
+                        current_abs <= previous_abs
+                        and current_abs <= next_abs
+                    ):
+                        continue
 
-                roots.append((low + high) / 2)
+                    minimum = self.minimize_absolute_denominator(
+                        denominator,
+                        search_x[sub_index - 1],
+                        search_x[sub_index + 1]
+                    )
 
-        return roots
+                    if minimum is None:
+                        continue
+
+                    root_x, minimum_value = minimum
+
+                    local_scale = max(
+                        previous_abs,
+                        current_abs,
+                        next_abs,
+                        1e-300
+                    )
+
+                    tolerance = self.ROOT_TOLERANCE * local_scale
+
+                    if minimum_value <= tolerance:
+                        roots.append(root_x)
+
+        # Remove duplicate numerical roots.
+        unique_roots = []
+
+        for root in sorted(roots):
+
+            if not unique_roots:
+                unique_roots.append(root)
+                continue
+
+            if abs(root - unique_roots[-1]) > 1e-8:
+                unique_roots.append(root)
+
+        return unique_roots
 
     def safe_evaluate(self, expression, x):
 
@@ -294,21 +454,17 @@ class EquationEngine:
         budget
     ):
 
-        # Stop if the interval cannot be evaluated safely.
         if y1 is None or y2 is None:
             return []
 
-        # Stop at the maximum recursion depth.
         if depth >= self.MAX_ADAPTIVE_DEPTH:
             return []
 
-        # Stop when the coordinate budget is exhausted.
         if budget[0] >= self.MAX_COORDINATES:
             return []
 
         midpoint_x = (x1 + x2) / 2
 
-        # Avoid floating-point intervals that cannot be subdivided.
         if midpoint_x == x1 or midpoint_x == x2:
             return []
 
@@ -317,11 +473,7 @@ class EquationEngine:
         if midpoint_y is None:
             return []
 
-        # Estimate the midpoint value on a straight line.
         expected_y = (y1 + y2) / 2
-
-        # Measure how much the actual curve bends away
-        # from the straight-line approximation.
         error = abs(midpoint_y - expected_y)
 
         scale = max(
@@ -336,13 +488,11 @@ class EquationEngine:
             + self.RELATIVE_TOLERANCE * scale
         )
 
-        # No further subdivision is needed.
         if error <= allowed_error:
             return []
 
         budget[0] += 1
 
-        # Recursively inspect both halves of the interval.
         left_points = self.refine_interval(
             expression,
             x1,
@@ -403,32 +553,43 @@ class EquationEngine:
             for index in range(samples)
         ]
 
-        # Find denominator roots before adaptive sampling.
         denominator_roots = self.find_denominator_roots(
             expression,
             x_values
         )
 
-        # Add detected discontinuities to the sampling positions.
         all_x_values = sorted(set(x_values + denominator_roots))
+
+        # Use rounded root positions to guarantee visible graph gaps.
+        root_positions = {
+            round(root, 8)
+            for root in denominator_roots
+        }
 
         base_points = []
 
         for x in all_x_values:
 
-            y = self.safe_evaluate(expression, x)
+            rounded_x = round(x, 8)
+
+            if rounded_x in root_positions:
+                y = None
+            else:
+                y = self.safe_evaluate(expression, x)
 
             base_points.append({
                 "x": float(x),
                 "y": y
             })
 
-               # Adaptive refinement is optional.
+        # Adaptive refinement is optional.
         if adaptive:
+
             adaptive_points = []
             budget = [len(base_points)]
 
             for index in range(len(base_points) - 1):
+
                 left = base_points[index]
                 right = base_points[index + 1]
 
@@ -447,7 +608,7 @@ class EquationEngine:
             all_points = base_points + adaptive_points
 
         else:
-            # Preserve the original requested sample positions.
+
             all_points = base_points
 
         all_points.sort(key=lambda point: point["x"])
@@ -456,6 +617,7 @@ class EquationEngine:
         seen_x_values = set()
 
         for point in all_points:
+
             rounded_x = round(point["x"], 8)
 
             if rounded_x in seen_x_values:

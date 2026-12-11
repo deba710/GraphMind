@@ -216,3 +216,12 @@ def test_linear_graph_does_not_need_extra_points(engine):
     )
 
     assert len(result) == 3
+def test_even_multiplicity_vertical_asymptote(engine):
+    result = engine.generate_coordinates(
+        "1/(x-0.1)**2",
+        -1,
+        1,
+        5
+    )
+
+    assert any(point["y"] is None for point in result)
