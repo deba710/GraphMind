@@ -162,7 +162,7 @@ class EquationEngine:
 
         expression = re.sub(r"(\d)(?=x\b)", r"\1*", expression)
         expression = re.sub(r"(\d|x|\))(?=\()", r"\1*", expression)
-        expression = re.sub(r"\)(?=x\b)", ")*", expression)
+        expression = re.sub(r"\)(?=x\b)", r")*", expression)
 
         return expression
 
@@ -267,19 +267,18 @@ class EquationEngine:
 
                 second_value = abs(value)
 
+        midpoint = (left + right) / 2
+        midpoint_value = self.safe_denominator_evaluate(
+            denominator, midpoint
+        )
+
+        if midpoint_value is None:
+            return None
+
         candidates = [
             (first, first_value),
             (second, second_value),
-            (
-                (left + right) / 2,
-                abs(
-                    self.safe_denominator_evaluate(
-                        denominator,
-                        (left + right) / 2
-                    )
-                    or 0.0
-                )
-            )
+            (midpoint, abs(midpoint_value))
         ]
 
         return min(candidates, key=lambda item: item[1])
@@ -519,6 +518,63 @@ class EquationEngine:
                 "y": round(midpoint_y, 8)
             }
         ] + right_points
+
+    def find_discontinuity_candidates(
+        self,
+        equation,
+        x_min=-10,
+        x_max=10,
+        samples=100
+    ):
+        """
+        Find possible discontinuities caused by denominator zeros.
+
+        This method identifies candidates only.
+        It does not classify them as vertical asymptotes
+        or removable discontinuities.
+        """
+
+        # Validate range
+        if not math.isfinite(float(x_min)):
+            raise ValueError("x_min must be finite")
+
+        if not math.isfinite(float(x_max)):
+            raise ValueError("x_max must be finite")
+
+        if x_min >= x_max:
+            raise ValueError("x_min must be smaller than x_max")
+
+        # Validate sample count
+        if isinstance(samples, bool) or not isinstance(samples, int):
+            raise ValueError("Samples must be an integer")
+
+        if samples < 2 or samples > 10000:
+            raise ValueError("Samples must be between 2 and 10000")
+
+        # Parse and validate the equation
+        expression = self.parse_equation(equation)
+
+        # Generate initial x-values
+        step = (x_max - x_min) / (samples - 1)
+
+        x_values = [
+            x_min + index * step
+            for index in range(samples)
+        ]
+
+        # Reuse existing denominator-root detection
+        roots = self.find_denominator_roots(
+            expression,
+            x_values
+        )
+
+        return [
+            {
+                "x": round(root, 8),
+                "reason": "denominator_zero"
+            }
+            for root in roots
+        ]
 
     def generate_coordinates(
         self,

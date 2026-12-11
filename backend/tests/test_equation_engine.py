@@ -225,3 +225,47 @@ def test_even_multiplicity_vertical_asymptote(engine):
     )
 
     assert any(point["y"] is None for point in result)
+
+
+def test_detect_discontinuity_candidate_at_zero():
+    engine = EquationEngine()
+
+    candidates = engine.find_discontinuity_candidates(
+        "1/x", -1, 1, 5
+    )
+
+    assert len(candidates) == 1
+    assert abs(candidates[0]["x"]) < 1e-8
+    assert candidates[0]["reason"] == "denominator_zero"
+
+
+def test_detect_discontinuity_candidate_at_decimal():
+    engine = EquationEngine()
+
+    candidates = engine.find_discontinuity_candidates(
+        "1/(x-0.1)", -1, 1, 5
+    )
+
+    assert len(candidates) == 1
+    assert abs(candidates[0]["x"] - 0.1) < 1e-6
+
+
+def test_detect_even_multiplicity_discontinuity_candidate():
+    engine = EquationEngine()
+
+    candidates = engine.find_discontinuity_candidates(
+        "1/(x-0.1)**2", -1, 1, 5
+    )
+
+    assert len(candidates) == 1
+    assert abs(candidates[0]["x"] - 0.1) < 1e-6
+
+
+def test_no_discontinuity_candidates_for_polynomial():
+    engine = EquationEngine()
+
+    candidates = engine.find_discontinuity_candidates(
+        "x**2", -5, 5, 10
+    )
+
+    assert candidates == []
