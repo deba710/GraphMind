@@ -7,7 +7,7 @@ from engine.equation_engine import equation_engine
 app = FastAPI(
     title="GraphMind API",
     description="Mathematical Graphing and Equation Discovery Engine",
-    version="0.2.0"
+    version="0.3.0"
 )
 
 
@@ -16,6 +16,7 @@ class GraphRequest(BaseModel):
     x_min: float = -10
     x_max: float = 10
     samples: int = Field(default=500, ge=2, le=10000)
+    adaptive: bool = False
 
 
 @app.get("/")
@@ -35,12 +36,14 @@ def generate_graph(request: GraphRequest):
             request.equation,
             request.x_min,
             request.x_max,
-            request.samples
+            request.samples,
+            adaptive=request.adaptive
         )
 
         return {
             "success": True,
             "equation": request.equation,
+            "adaptive": request.adaptive,
             "total_points": len(coordinates),
             "coordinates": coordinates
         }
