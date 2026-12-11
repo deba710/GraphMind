@@ -1,12 +1,17 @@
+
 import ast
 import math
 import operator
 import re
 
 import sympy as sp
+from engine.domain_analyzer import DomainAnalyzer
 
 
 class EquationEngine:
+
+    def __init__(self):
+        self.domain_analyzer = DomainAnalyzer(self)
 
     ALLOWED_FUNCTIONS = {
         "sin": math.sin,
@@ -17,6 +22,9 @@ class EquationEngine:
         "sqrt": math.sqrt,
         "abs": abs,
     }
+
+
+
 
     ALLOWED_CONSTANTS = {
         "pi": math.pi,
@@ -664,6 +672,7 @@ class EquationEngine:
     # SYMBOLIC DISCONTINUITY CLASSIFICATION
     # --------------------------------------------------
 
+
     def classify_discontinuities(
         self,
         equation,
@@ -672,8 +681,8 @@ class EquationEngine:
         samples=100
     ):
         """
-        Classify denominator-based discontinuities using
-        SymPy's symbolic one-sided limits.
+        Classify discontinuities using denominator roots,
+        symbolic domain boundaries, and one-sided limits.
 
         Types:
         - vertical_asymptote
@@ -681,37 +690,123 @@ class EquationEngine:
         - jump_discontinuity
         - unknown
 
-        Removable discontinuities also include:
-        - limit_value
-        - missing_point
+        Continuous domain endpoints are not reported.
         """
 
-        candidates = self.find_discontinuity_candidates(
+        from sympy.calculus.util import continuous_domain
+
+        # Retain existing input validation and denominator detection.
+        denominator_candidates = self.find_discontinuity_candidates(
             equation,
             x_min,
             x_max,
             samples
         )
 
-        if not candidates:
-            return []
-
         expression = self.parse_equation(equation)
         symbolic_expression = self.convert_to_sympy(expression)
-
         x_symbol = sp.Symbol("x", real=True)
+
+        # Obtain the symbolic real domain.
+        domain_result = self.domain_analyzer.analyze(equation)
+
+        try:
+            symbolic_domain = continuous_domain(
+                symbolic_expression,
+                x_symbol,
+                sp.S.Reals
+            )
+        except (
+            ValueError,
+            TypeError,
+            NotImplementedError,
+            sp.SympifyError
+        ):
+            symbolic_domain = None
+
+        # Merge denominator roots and finite domain boundaries.
+        candidate_values = [
+            candidate["x"]
+            for candidate in denominator_candidates
+        ]
+
+        if domain_result["status"] == "success":
+            for boundary in domain_result["boundaries"]:
+                value = boundary["value"]
+
+                if isinstance(value, (int, float)):
+                    if x_min <= value <= x_max:
+                        candidate_values.append(float(value))
+
+        # Deduplicate nearby candidates.
+        candidate_values.sort()
+
+        unique_candidates = []
+
+        for value in candidate_values:
+            if not unique_candidates or abs(
+                value - unique_candidates[-1]
+            ) > 1e-6:
+                unique_candidates.append(value)
+
+        if not unique_candidates:
+            return []
+
+        def side_is_available(root, direction):
+            """
+            Check whether points approaching the candidate
+            from a particular side belong to the real domain.
+            """
+            if symbolic_domain is None:
+                return True
+
+            initial_step = max(
+                (x_max - x_min) * 0.01,
+                1e-7
+            )
+
+            for attempt in range(12):
+                distance = initial_step / (10 ** attempt)
+
+                nearby_point = sp.Float(
+                    root + direction * distance
+                )
+
+                try:
+                    membership = symbolic_domain.contains(
+                        nearby_point
+                    )
+
+                    if membership is sp.S.true:
+                        return True
+
+                    if membership is sp.S.false:
+                        continue
+
+                except (TypeError, ValueError):
+                    continue
+
+            return False
+
+        def is_infinite(value):
+            return (
+                value in (sp.oo, -sp.oo, sp.zoo)
+                or value.is_infinite is True
+            )
+
+        def finite_real(value):
+            return (
+                value.is_finite is True
+                and value.is_real is True
+            )
 
         classifications = []
 
-        for candidate in candidates:
+        for root in unique_candidates:
 
-            root = candidate["x"]
-
-            # Try to recover the exact symbolic root.
-            # This avoids using a rounded numerical root
-            # when evaluating symbolic limits.
             symbolic_root = sp.Float(root)
 
+            # Recover exact denominator roots where possible.
             try:
                 denominator = sp.denom(
                     sp.together(symbolic_expression)
@@ -722,25 +817,15 @@ class EquationEngine:
                     x_symbol
                 )
 
-                matching_roots = []
-
                 for possible_root in exact_roots:
-
-                    if possible_root.is_real is False:
+                    if possible_root.is_real is not True:
                         continue
 
-                    if possible_root.is_real is None:
-                        continue
-
-                    numeric_root = float(
-                        sp.N(possible_root)
-                    )
+                    numeric_root = float(sp.N(possible_root))
 
                     if abs(numeric_root - root) <= 1e-6:
-                        matching_roots.append(possible_root)
-
-                if matching_roots:
-                    symbolic_root = matching_roots[0]
+                        symbolic_root = possible_root
+                        break
 
             except (
                 ValueError,
@@ -750,58 +835,31 @@ class EquationEngine:
             ):
                 pass
 
-            limit_value = None
+            left_available = side_is_available(root, -1)
+            right_available = side_is_available(root, 1)
+
+            if not left_available and not right_available:
+                continue
+
+            left_limit = None
+            right_limit = None
 
             try:
-                left_limit = sp.limit(
-                    symbolic_expression,
-                    x_symbol,
-                    symbolic_root,
-                    dir="-"
-                )
-
-                right_limit = sp.limit(
-                    symbolic_expression,
-                    x_symbol,
-                    symbolic_root,
-                    dir="+"
-                )
-
-                if (
-                    left_limit in (sp.oo, -sp.oo, sp.zoo)
-                    or right_limit in (sp.oo, -sp.oo, sp.zoo)
-                    or left_limit.is_infinite is True
-                    or right_limit.is_infinite is True
-                ):
-                    discontinuity_type = "vertical_asymptote"
-
-                elif (
-                    left_limit.is_finite is True
-                    and right_limit.is_finite is True
-                ):
-
-                    difference = sp.simplify(
-                        left_limit - right_limit
+                if left_available:
+                    left_limit = sp.limit(
+                        symbolic_expression,
+                        x_symbol,
+                        symbolic_root,
+                        dir="-"
                     )
 
-                    if difference == 0:
-                        discontinuity_type = "removable"
-
-                        numeric_limit = float(sp.N(left_limit))
-
-                        if (
-                            math.isfinite(numeric_limit)
-                            and left_limit.is_real is True
-                        ):
-                            limit_value = round(numeric_limit, 8)
-                        else:
-                            discontinuity_type = "unknown"
-
-                    else:
-                        discontinuity_type = "jump_discontinuity"
-
-                else:
-                    discontinuity_type = "unknown"
+                if right_available:
+                    right_limit = sp.limit(
+                        symbolic_expression,
+                        x_symbol,
+                        symbolic_root,
+                        dir="+"
+                    )
 
             except (
                 ValueError,
@@ -810,33 +868,102 @@ class EquationEngine:
                 OverflowError,
                 RecursionError
             ):
-                discontinuity_type = "unknown"
-                limit_value = None
+                classifications.append({
+                    "x": round(root, 8),
+                    "type": "unknown"
+                })
+                continue
 
+            available_limits = [
+                value
+                for value in (left_limit, right_limit)
+                if value is not None
+            ]
+
+            # Any infinite one-sided limit indicates a vertical asymptote.
+            if any(is_infinite(value) for value in available_limits):
+                classifications.append({
+                    "x": round(root, 8),
+                    "type": "vertical_asymptote"
+                })
+                continue
+
+            if not all(
+                finite_real(value)
+                for value in available_limits
+            ):
+                classifications.append({
+                    "x": round(root, 8),
+                    "type": "unknown"
+                })
+                continue
+
+            point_value = self.safe_evaluate(
+                expression,
+                root
+            )
+
+            if len(available_limits) == 2:
+                difference = sp.simplify(
+                    left_limit - right_limit
+                )
+
+                if difference != 0:
+                    classifications.append({
+                        "x": round(root, 8),
+                        "type": "jump_discontinuity"
+                    })
+                    continue
+
+            # All available one-sided limits agree.
+            limit_value_symbolic = available_limits[0]
+
+            try:
+                numeric_limit = float(
+                    sp.N(limit_value_symbolic)
+                )
+
+                if not math.isfinite(numeric_limit):
+                    raise ValueError("Non-finite limit")
+
+            except (TypeError, ValueError, OverflowError):
+                classifications.append({
+                    "x": round(root, 8),
+                    "type": "unknown"
+                })
+                continue
+
+            numeric_limit = round(numeric_limit, 8)
+
+            # A domain endpoint is continuous when its defined
+            # function value agrees with the available one-sided limit.
+            if (
+                point_value is not None
+                and math.isclose(
+                    point_value,
+                    numeric_limit,
+                    rel_tol=1e-8,
+                    abs_tol=1e-8
+                )
+            ):
+                continue
+
+            # Otherwise, the point is missing or has the wrong value.
             x_value = round(root, 8)
 
-            result = {
+            classifications.append({
                 "x": x_value,
-                "type": discontinuity_type
-            }
-
-            if (
-                discontinuity_type == "removable"
-                and limit_value is not None
-            ):
-                result["limit_value"] = limit_value
-                result["missing_point"] = [
+                "type": "removable",
+                "limit_value": numeric_limit,
+                "missing_point": [
                     x_value,
-                    limit_value
+                    numeric_limit
                 ]
-
-            classifications.append(result)
+            })
 
         return classifications
 
-    # --------------------------------------------------
-    # GRAPH COORDINATE GENERATION
-    # --------------------------------------------------
+
 
     def generate_coordinates(
         self,
