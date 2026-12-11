@@ -4,6 +4,8 @@ import math
 import operator
 import re
 
+import sympy as sp
+
 
 class EquationEngine:
 
@@ -36,19 +38,18 @@ class EquationEngine:
         ast.USub: operator.neg,
     }
 
-    # Adaptive sampling configuration
     MAX_ADAPTIVE_DEPTH = 8
     MAX_COORDINATES = 50000
     ABSOLUTE_TOLERANCE = 0.01
     RELATIVE_TOLERANCE = 0.01
 
-    # Numerical root detection configuration
     ROOT_SEARCH_SUBDIVISIONS = 8
     ROOT_TOLERANCE = 1e-10
 
     def evaluate_node(self, node, x):
 
         if isinstance(node, ast.Constant):
+
             if isinstance(node.value, bool):
                 raise ValueError("Boolean values are not allowed")
 
@@ -58,6 +59,7 @@ class EquationEngine:
             raise ValueError("Invalid constant")
 
         if isinstance(node, ast.Name):
+
             if node.id == "x":
                 return x
 
@@ -67,6 +69,7 @@ class EquationEngine:
             raise ValueError(f"Unknown variable: {node.id}")
 
         if isinstance(node, ast.BinOp):
+
             operator_type = type(node.op)
 
             if operator_type not in self.BINARY_OPERATORS:
@@ -78,6 +81,7 @@ class EquationEngine:
             return self.BINARY_OPERATORS[operator_type](left, right)
 
         if isinstance(node, ast.UnaryOp):
+
             operator_type = type(node.op)
 
             if operator_type not in self.UNARY_OPERATORS:
@@ -88,6 +92,7 @@ class EquationEngine:
             return self.UNARY_OPERATORS[operator_type](value)
 
         if isinstance(node, ast.Call):
+
             if not isinstance(node.func, ast.Name):
                 raise ValueError("Invalid function")
 
@@ -110,6 +115,7 @@ class EquationEngine:
     def validate_expression(self, node):
 
         if isinstance(node, ast.Constant):
+
             if isinstance(node.value, bool):
                 raise ValueError("Boolean values are not allowed")
 
@@ -119,12 +125,14 @@ class EquationEngine:
             raise ValueError("Invalid constant")
 
         if isinstance(node, ast.Name):
+
             if node.id == "x" or node.id in self.ALLOWED_CONSTANTS:
                 return
 
             raise ValueError(f"Unknown variable: {node.id}")
 
         if isinstance(node, ast.BinOp):
+
             if type(node.op) not in self.BINARY_OPERATORS:
                 raise ValueError("Unsupported operator")
 
@@ -133,6 +141,7 @@ class EquationEngine:
             return
 
         if isinstance(node, ast.UnaryOp):
+
             if type(node.op) not in self.UNARY_OPERATORS:
                 raise ValueError("Unsupported unary operator")
 
@@ -140,6 +149,7 @@ class EquationEngine:
             return
 
         if isinstance(node, ast.Call):
+
             if not isinstance(node.func, ast.Name):
                 raise ValueError("Invalid function")
 
@@ -172,8 +182,8 @@ class EquationEngine:
             raise ValueError("Equation cannot be empty")
 
         equation = equation.strip()
-
         equation = re.sub(r"^[yY]\s*=", "", equation)
+
         equation = self.add_implicit_multiplication(equation)
         equation = equation.replace("^", "**")
 
@@ -185,6 +195,93 @@ class EquationEngine:
         self.validate_expression(tree.body)
 
         return tree.body
+
+    # --------------------------------------------------
+    # SYMPY CONVERSION
+    # --------------------------------------------------
+
+    def convert_to_sympy(self, node):
+        """
+        Convert our already-validated Python AST into
+        a SymPy expression.
+
+        This avoids asking SymPy to parse arbitrary user code.
+        """
+
+        x = sp.Symbol("x", real=True)
+
+        if isinstance(node, ast.Constant):
+
+            if isinstance(node.value, int):
+                return sp.Integer(node.value)
+
+            return sp.Float(node.value)
+
+        if isinstance(node, ast.Name):
+
+            if node.id == "x":
+                return x
+
+            if node.id == "pi":
+                return sp.pi
+
+            if node.id == "e":
+                return sp.E
+
+        if isinstance(node, ast.UnaryOp):
+
+            value = self.convert_to_sympy(node.operand)
+
+            if isinstance(node.op, ast.USub):
+                return -value
+
+            if isinstance(node.op, ast.UAdd):
+                return value
+
+        if isinstance(node, ast.BinOp):
+
+            left = self.convert_to_sympy(node.left)
+            right = self.convert_to_sympy(node.right)
+
+            if isinstance(node.op, ast.Add):
+                return left + right
+
+            if isinstance(node.op, ast.Sub):
+                return left - right
+
+            if isinstance(node.op, ast.Mult):
+                return left * right
+
+            if isinstance(node.op, ast.Div):
+                return left / right
+
+            if isinstance(node.op, ast.Pow):
+                return left ** right
+
+            if isinstance(node.op, ast.Mod):
+                return sp.Mod(left, right)
+
+        if isinstance(node, ast.Call):
+
+            argument = self.convert_to_sympy(node.args[0])
+
+            functions = {
+                "sin": sp.sin,
+                "cos": sp.cos,
+                "tan": sp.tan,
+                "exp": sp.exp,
+                "log": sp.log,
+                "sqrt": sp.sqrt,
+                "abs": sp.Abs,
+            }
+
+            return functions[node.func.id](argument)
+
+        raise ValueError("Cannot convert expression to symbolic form")
+
+    # --------------------------------------------------
+    # DENOMINATOR ROOT DETECTION
+    # --------------------------------------------------
 
     def safe_denominator_evaluate(self, denominator, x):
 
@@ -211,7 +308,6 @@ class EquationEngine:
         right
     ):
 
-        # Golden-section search minimizes the absolute denominator.
         ratio = (math.sqrt(5) - 1) / 2
 
         first = right - ratio * (right - left)
@@ -268,6 +364,7 @@ class EquationEngine:
                 second_value = abs(value)
 
         midpoint = (left + right) / 2
+
         midpoint_value = self.safe_denominator_evaluate(
             denominator, midpoint
         )
@@ -309,19 +406,15 @@ class EquationEngine:
                 ]
 
                 search_values = [
-                    self.safe_denominator_evaluate(
-                        denominator, x
-                    )
+                    self.safe_denominator_evaluate(denominator, x)
                     for x in search_x
                 ]
 
-                # Detect roots exactly at sampled positions.
                 for x, value in zip(search_x, search_values):
 
                     if value == 0:
                         roots.append(x)
 
-                # Detect roots where the denominator changes sign.
                 for sub_index in range(subdivisions):
 
                     low = search_x[sub_index]
@@ -363,7 +456,6 @@ class EquationEngine:
 
                     roots.append((low + high) / 2)
 
-                # Detect roots that touch zero without changing sign.
                 for sub_index in range(1, subdivisions):
 
                     previous_value = search_values[sub_index - 1]
@@ -377,13 +469,9 @@ class EquationEngine:
                     ):
                         continue
 
-                    previous_abs = abs(previous_value)
-                    current_abs = abs(current_value)
-                    next_abs = abs(next_value)
-
                     if not (
-                        current_abs <= previous_abs
-                        and current_abs <= next_abs
+                        abs(current_value) <= abs(previous_value)
+                        and abs(current_value) <= abs(next_value)
                     ):
                         continue
 
@@ -399,18 +487,15 @@ class EquationEngine:
                     root_x, minimum_value = minimum
 
                     local_scale = max(
-                        previous_abs,
-                        current_abs,
-                        next_abs,
+                        abs(previous_value),
+                        abs(current_value),
+                        abs(next_value),
                         1e-300
                     )
 
-                    tolerance = self.ROOT_TOLERANCE * local_scale
-
-                    if minimum_value <= tolerance:
+                    if minimum_value <= self.ROOT_TOLERANCE * local_scale:
                         roots.append(root_x)
 
-        # Remove duplicate numerical roots.
         unique_roots = []
 
         for root in sorted(roots):
@@ -423,6 +508,10 @@ class EquationEngine:
                 unique_roots.append(root)
 
         return unique_roots
+
+    # --------------------------------------------------
+    # SAFE NUMERICAL EVALUATION
+    # --------------------------------------------------
 
     def safe_evaluate(self, expression, x):
 
@@ -441,6 +530,10 @@ class EquationEngine:
             OverflowError
         ):
             return None
+
+    # --------------------------------------------------
+    # ADAPTIVE SAMPLING
+    # --------------------------------------------------
 
     def refine_interval(
         self,
@@ -519,6 +612,10 @@ class EquationEngine:
             }
         ] + right_points
 
+    # --------------------------------------------------
+    # DISCONTINUITY CANDIDATES
+    # --------------------------------------------------
+
     def find_discontinuity_candidates(
         self,
         equation,
@@ -526,15 +623,7 @@ class EquationEngine:
         x_max=10,
         samples=100
     ):
-        """
-        Find possible discontinuities caused by denominator zeros.
 
-        This method identifies candidates only.
-        It does not classify them as vertical asymptotes
-        or removable discontinuities.
-        """
-
-        # Validate range
         if not math.isfinite(float(x_min)):
             raise ValueError("x_min must be finite")
 
@@ -544,17 +633,14 @@ class EquationEngine:
         if x_min >= x_max:
             raise ValueError("x_min must be smaller than x_max")
 
-        # Validate sample count
         if isinstance(samples, bool) or not isinstance(samples, int):
             raise ValueError("Samples must be an integer")
 
         if samples < 2 or samples > 10000:
             raise ValueError("Samples must be between 2 and 10000")
 
-        # Parse and validate the equation
         expression = self.parse_equation(equation)
 
-        # Generate initial x-values
         step = (x_max - x_min) / (samples - 1)
 
         x_values = [
@@ -562,7 +648,6 @@ class EquationEngine:
             for index in range(samples)
         ]
 
-        # Reuse existing denominator-root detection
         roots = self.find_denominator_roots(
             expression,
             x_values
@@ -575,6 +660,152 @@ class EquationEngine:
             }
             for root in roots
         ]
+
+    # --------------------------------------------------
+    # SYMBOLIC DISCONTINUITY CLASSIFICATION
+    # --------------------------------------------------
+
+    def classify_discontinuities(
+        self,
+        equation,
+        x_min=-10,
+        x_max=10,
+        samples=100
+    ):
+        """
+        Classify denominator-based discontinuities using
+        SymPy's symbolic one-sided limits.
+
+        Types:
+        - vertical_asymptote
+        - removable
+        - jump_discontinuity
+        - unknown
+        """
+
+        candidates = self.find_discontinuity_candidates(
+            equation,
+            x_min,
+            x_max,
+            samples
+        )
+
+        if not candidates:
+            return []
+
+        expression = self.parse_equation(equation)
+        symbolic_expression = self.convert_to_sympy(expression)
+
+        x_symbol = sp.Symbol("x", real=True)
+
+        classifications = []
+
+        for candidate in candidates:
+
+            root = candidate["x"]
+
+            # Try to recover the exact symbolic root.
+            # This avoids using a rounded numerical root
+            # when evaluating symbolic limits.
+            symbolic_root = sp.Float(root)
+
+            try:
+                denominator = sp.denom(
+                    sp.together(symbolic_expression)
+                )
+
+                exact_roots = sp.solve(
+                    denominator,
+                    x_symbol
+                )
+
+                matching_roots = []
+
+                for possible_root in exact_roots:
+
+                    if possible_root.is_real is False:
+                        continue
+
+                    if possible_root.is_real is None:
+                        continue
+
+                    numeric_root = float(
+                        sp.N(possible_root)
+                    )
+
+                    if abs(numeric_root - root) <= 1e-6:
+                        matching_roots.append(possible_root)
+
+                if matching_roots:
+                    symbolic_root = matching_roots[0]
+
+            except (
+                ValueError,
+                TypeError,
+                NotImplementedError,
+                OverflowError
+            ):
+                pass
+
+            try:
+                left_limit = sp.limit(
+                    symbolic_expression,
+                    x_symbol,
+                    symbolic_root,
+                    dir="-"
+                )
+
+                right_limit = sp.limit(
+                    symbolic_expression,
+                    x_symbol,
+                    symbolic_root,
+                    dir="+"
+                )
+
+                if (
+                    left_limit in (sp.oo, -sp.oo, sp.zoo)
+                    or right_limit in (sp.oo, -sp.oo, sp.zoo)
+                    or left_limit.is_infinite is True
+                    or right_limit.is_infinite is True
+                ):
+                    discontinuity_type = "vertical_asymptote"
+
+                elif (
+                    left_limit.is_finite is True
+                    and right_limit.is_finite is True
+                ):
+
+                    difference = sp.simplify(
+                        left_limit - right_limit
+                    )
+
+                    if difference == 0:
+                        discontinuity_type = "removable"
+                    else:
+                        discontinuity_type = "jump_discontinuity"
+
+                else:
+                    discontinuity_type = "unknown"
+
+            except (
+                ValueError,
+                TypeError,
+                NotImplementedError,
+                OverflowError,
+                RecursionError
+            ):
+                discontinuity_type = "unknown"
+
+            classifications.append({
+                "x": round(root, 8),
+                "type": discontinuity_type
+            })
+
+        return classifications
+
+    # --------------------------------------------------
+    # GRAPH COORDINATE GENERATION
+    # --------------------------------------------------
 
     def generate_coordinates(
         self,
@@ -616,7 +847,6 @@ class EquationEngine:
 
         all_x_values = sorted(set(x_values + denominator_roots))
 
-        # Use rounded root positions to guarantee visible graph gaps.
         root_positions = {
             round(root, 8)
             for root in denominator_roots
@@ -638,7 +868,6 @@ class EquationEngine:
                 "y": y
             })
 
-        # Adaptive refinement is optional.
         if adaptive:
 
             adaptive_points = []
@@ -664,7 +893,6 @@ class EquationEngine:
             all_points = base_points + adaptive_points
 
         else:
-
             all_points = base_points
 
         all_points.sort(key=lambda point: point["x"])
@@ -693,5 +921,4 @@ class EquationEngine:
         return coordinates
 
 
-# Shared engine instance used by main.py.
 equation_engine = EquationEngine()

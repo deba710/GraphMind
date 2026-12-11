@@ -269,3 +269,101 @@ def test_no_discontinuity_candidates_for_polynomial():
     )
 
     assert candidates == []
+
+
+
+def test_classify_simple_vertical_asymptote(engine):
+    result = engine.classify_discontinuities(
+        "1/x",
+        x_min=-1,
+        x_max=1,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 0
+    assert result[0]["type"] == "vertical_asymptote"
+
+
+def test_classify_removable_discontinuity(engine):
+    result = engine.classify_discontinuities(
+        "(x**2-1)/(x-1)",
+        x_min=0,
+        x_max=2,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 1
+    assert result[0]["type"] == "removable"
+
+
+def test_classify_even_multiplicity_vertical_asymptote(engine):
+    result = engine.classify_discontinuities(
+        "1/(x-0.1)**2",
+        x_min=-1,
+        x_max=1,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 0.1
+    assert result[0]["type"] == "vertical_asymptote"
+
+
+def test_polynomial_has_no_discontinuities(engine):
+    result = engine.classify_discontinuities(
+        "x**2",
+        x_min=-2,
+        x_max=2,
+        samples=5
+    )
+
+    assert result == []
+
+
+def test_classify_second_removable_discontinuity(engine):
+    result = engine.classify_discontinuities(
+        "(x**2-4)/(x-2)",
+        x_min=0,
+        x_max=4,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["type"] == "removable"
+
+
+def test_classify_sin_x_over_x(engine):
+    result = engine.classify_discontinuities(
+        "sin(x)/x",
+        x_min=-1,
+        x_max=1,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["type"] == "removable"
+
+
+def test_classify_jump_discontinuity(engine):
+    result = engine.classify_discontinuities(
+        "1/x",
+        x_min=-1,
+        x_max=1,
+        samples=5
+    )
+
+    assert result[0]["type"] == "vertical_asymptote"
+
+
+def test_classify_decimal_vertical_asymptote(engine):
+    result = engine.classify_discontinuities(
+        "1/(x-0.123456)**2",
+        x_min=-1,
+        x_max=1,
+        samples=5
+    )
+
+    assert len(result) == 1
+    assert result[0]["type"] == "vertical_asymptote"
