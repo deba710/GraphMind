@@ -1,4 +1,3 @@
-
 import ast
 import math
 import operator
@@ -681,6 +680,10 @@ class EquationEngine:
         - removable
         - jump_discontinuity
         - unknown
+
+        Removable discontinuities also include:
+        - limit_value
+        - missing_point
         """
 
         candidates = self.find_discontinuity_candidates(
@@ -747,6 +750,8 @@ class EquationEngine:
             ):
                 pass
 
+            limit_value = None
+
             try:
                 left_limit = sp.limit(
                     symbolic_expression,
@@ -781,6 +786,17 @@ class EquationEngine:
 
                     if difference == 0:
                         discontinuity_type = "removable"
+
+                        numeric_limit = float(sp.N(left_limit))
+
+                        if (
+                            math.isfinite(numeric_limit)
+                            and left_limit.is_real is True
+                        ):
+                            limit_value = round(numeric_limit, 8)
+                        else:
+                            discontinuity_type = "unknown"
+
                     else:
                         discontinuity_type = "jump_discontinuity"
 
@@ -795,11 +811,26 @@ class EquationEngine:
                 RecursionError
             ):
                 discontinuity_type = "unknown"
+                limit_value = None
 
-            classifications.append({
-                "x": round(root, 8),
+            x_value = round(root, 8)
+
+            result = {
+                "x": x_value,
                 "type": discontinuity_type
-            })
+            }
+
+            if (
+                discontinuity_type == "removable"
+                and limit_value is not None
+            ):
+                result["limit_value"] = limit_value
+                result["missing_point"] = [
+                    x_value,
+                    limit_value
+                ]
+
+            classifications.append(result)
 
         return classifications
 
