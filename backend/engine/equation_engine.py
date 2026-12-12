@@ -1176,6 +1176,31 @@ class EquationEngine:
 
         return classifications
 
+    def analyze_equation(
+        self,
+        equation,
+        x_min=-10,
+        x_max=10,
+        samples=100
+    ):
+        domain_analysis_result = self.domain_analyzer.analyze(equation)
+        discontinuity_results = self.classify_discontinuities(
+            equation,
+            x_min,
+            x_max,
+            samples
+        )
+
+        return {
+            "equation": equation,
+            "interval": {
+                "x_min": x_min,
+                "x_max": x_max
+            },
+            "domain": domain_analysis_result,
+            "discontinuities": discontinuity_results
+        }
+
     def generate_coordinates(
         self,
         equation,
