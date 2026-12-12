@@ -32,6 +32,13 @@ def home():
 def generate_graph(request: GraphRequest):
 
     try:
+        analysis = equation_engine.analyze_equation(
+            request.equation,
+            request.x_min,
+            request.x_max,
+            request.samples
+        )
+
         coordinates = equation_engine.generate_coordinates(
             request.equation,
             request.x_min,
@@ -45,7 +52,10 @@ def generate_graph(request: GraphRequest):
             "equation": request.equation,
             "adaptive": request.adaptive,
             "total_points": len(coordinates),
-            "coordinates": coordinates
+            "coordinates": coordinates,
+            "interval": analysis["interval"],
+            "domain": analysis["domain"],
+            "discontinuities": analysis["discontinuities"]
         }
 
     except ValueError as error:
