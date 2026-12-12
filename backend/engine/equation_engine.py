@@ -623,6 +623,165 @@ class EquationEngine:
     # DISCONTINUITY CANDIDATES
     # --------------------------------------------------
 
+
+    def find_symbolic_singularity_candidates(
+        self,
+        symbolic_expression,
+        x_symbol,
+        x_min,
+        x_max
+    ):
+        """
+        Discover symbolic singularities, including periodic
+        ImageSet solutions, and enumerate those inside the
+        requested finite graph interval.
+
+        Each result preserves both:
+        - numeric x-coordinate
+        - exact symbolic x-coordinate
+        """
+
+        try:
+            singularity_set = sp.singularities(
+                symbolic_expression,
+                x_symbol
+            )
+        except (
+            ValueError,
+            TypeError,
+            NotImplementedError,
+            sp.SympifyError
+        ):
+            return []
+
+        candidates = []
+
+        def add_candidate(symbolic_value):
+            try:
+                numeric_value = float(sp.N(symbolic_value))
+
+                if not math.isfinite(numeric_value):
+                    return
+
+                if x_min <= numeric_value <= x_max:
+                    candidates.append({
+                        "x": numeric_value,
+                        "symbolic_x": symbolic_value,
+                        "reason": "symbolic_singularity"
+                    })
+
+            except (
+                TypeError,
+                ValueError,
+                OverflowError
+            ):
+                return
+
+        def inspect_set(solution_set):
+
+            if isinstance(solution_set, sp.Union):
+                for part in solution_set.args:
+                    inspect_set(part)
+
+                return
+
+            if isinstance(solution_set, sp.FiniteSet):
+                for value in solution_set:
+                    add_candidate(value)
+
+                return
+
+            if isinstance(solution_set, sp.ImageSet):
+
+                if solution_set.base_set != sp.S.Integers:
+                    return
+
+                lam = solution_set.lamda
+
+                if len(lam.variables) != 1:
+                    return
+
+                integer_variable = lam.variables[0]
+                general_expression = lam.expr
+
+                # Only handle affine expressions in the integer
+                # parameter: a*n + b.
+                slope = sp.simplify(
+                    sp.diff(
+                        general_expression,
+                        integer_variable
+                    )
+                )
+
+                intercept = sp.simplify(
+                    general_expression.subs(
+                        integer_variable,
+                        0
+                    )
+                )
+
+                if integer_variable in slope.free_symbols:
+                    return
+
+                if integer_variable in intercept.free_symbols:
+                    return
+
+                if slope == 0:
+                    add_candidate(intercept)
+                    return
+
+                try:
+                    slope_value = float(sp.N(slope))
+                    intercept_value = float(sp.N(intercept))
+
+                    if (
+                        not math.isfinite(slope_value)
+                        or not math.isfinite(intercept_value)
+                    ):
+                        return
+
+                    first_index = (
+                        x_min - intercept_value
+                    ) / slope_value
+
+                    last_index = (
+                        x_max - intercept_value
+                    ) / slope_value
+
+                    lower_index = math.ceil(
+                        min(first_index, last_index)
+                    )
+
+                    upper_index = math.floor(
+                        max(first_index, last_index)
+                    )
+
+                    for integer_value in range(
+                        lower_index,
+                        upper_index + 1
+                    ):
+                        exact_value = sp.simplify(
+                            general_expression.subs(
+                                integer_variable,
+                                integer_value
+                            )
+                        )
+
+                        add_candidate(exact_value)
+
+                except (
+                    TypeError,
+                    ValueError,
+                    OverflowError
+                ):
+                    return
+
+        inspect_set(singularity_set)
+
+        candidates.sort(key=lambda item: item["x"])
+
+        return candidates
+
     def find_discontinuity_candidates(
         self,
         equation,
@@ -724,30 +883,64 @@ class EquationEngine:
         ):
             symbolic_domain = None
 
-        # Merge denominator roots and finite domain boundaries.
-        candidate_values = [
-            candidate["x"]
+
+        # Collect denominator roots as numeric candidates.
+        candidate_records = [
+            {
+                "x": float(candidate["x"]),
+                "symbolic_x": None,
+                "reason": candidate.get("reason", "denominator_zero")
+            }
             for candidate in denominator_candidates
         ]
 
+        # Add finite boundaries from symbolic domain analysis.
         if domain_result["status"] == "success":
             for boundary in domain_result["boundaries"]:
                 value = boundary["value"]
 
                 if isinstance(value, (int, float)):
                     if x_min <= value <= x_max:
-                        candidate_values.append(float(value))
+                        candidate_records.append({
+                            "x": float(value),
+                            "symbolic_x": sp.Float(value),
+                            "reason": "domain_boundary"
+                        })
 
-        # Deduplicate nearby candidates.
-        candidate_values.sort()
+        # Add exact symbolic singularities, including periodic poles.
+        symbolic_candidates = self.find_symbolic_singularity_candidates(
+            symbolic_expression,
+            x_symbol,
+            x_min,
+            x_max
+        )
 
+        candidate_records.extend(symbolic_candidates)
+
+        # Sort candidates by their numeric coordinates.
+        candidate_records.sort(key=lambda item: item["x"])
+
+        # Deduplicate numerically identical candidates.
+        # Prefer exact symbolic coordinates whenever available.
         unique_candidates = []
 
-        for value in candidate_values:
-            if not unique_candidates or abs(
-                value - unique_candidates[-1]
-            ) > 1e-6:
-                unique_candidates.append(value)
+        for candidate in candidate_records:
+
+            duplicate_index = None
+
+            for index, existing in enumerate(unique_candidates):
+                if abs(candidate["x"] - existing["x"]) <= 1e-6:
+                    duplicate_index = index
+                    break
+
+            if duplicate_index is None:
+                unique_candidates.append(candidate)
+
+            elif (
+                candidate["symbolic_x"] is not None
+                and unique_candidates[duplicate_index]["symbolic_x"] is None
+            ):
+                unique_candidates[duplicate_index] = candidate
 
         if not unique_candidates:
             return []
@@ -757,28 +950,41 @@ class EquationEngine:
             Check whether points approaching the candidate
             from a particular side belong to the real domain.
             """
-            if symbolic_domain is None:
-                return True
-
             initial_step = max(
                 (x_max - x_min) * 0.01,
                 1e-7
             )
 
+            symbolic_domain_available = False
+
             for attempt in range(12):
                 distance = initial_step / (10 ** attempt)
-
-                nearby_point = sp.Float(
-                    root + direction * distance
+                nearby_x = (
+                    root
+                    + direction * distance
                 )
+
+                nearby_value = self.safe_evaluate(
+                    expression,
+                    nearby_x
+                )
+
+                if (
+                    nearby_value is not None
+                    and math.isfinite(nearby_value)
+                ):
+                    return True
+
+                if symbolic_domain is None:
+                    continue
 
                 try:
                     membership = symbolic_domain.contains(
-                        nearby_point
+                        sp.Float(nearby_x)
                     )
 
                     if membership is sp.S.true:
-                        return True
+                        symbolic_domain_available = True
 
                     if membership is sp.S.false:
                         continue
@@ -786,7 +992,7 @@ class EquationEngine:
                 except (TypeError, ValueError):
                     continue
 
-            return False
+            return symbolic_domain_available
 
         def is_infinite(value):
             return (
@@ -802,44 +1008,51 @@ class EquationEngine:
 
         classifications = []
 
-        for root in unique_candidates:
+        for candidate in unique_candidates:
+            root = candidate["x"]
 
-            symbolic_root = sp.Float(root)
+            symbolic_root = (
+                candidate["symbolic_x"]
+                if candidate["symbolic_x"] is not None
+                else sp.Float(root)
+            )
 
-            # Recover exact denominator roots where possible.
-            try:
-                denominator = sp.denom(
-                    sp.together(symbolic_expression)
-                )
+            # Recover exact denominator roots only when an exact
+            # symbolic coordinate has not already been discovered.
+            if candidate["symbolic_x"] is None:
+                try:
+                    denominator = sp.denom(
+                        sp.together(symbolic_expression)
+                    )
 
-                exact_roots = sp.solve(
-                    denominator,
-                    x_symbol
-                )
+                    exact_roots = sp.solve(
+                        denominator,
+                        x_symbol
+                    )
 
-                for possible_root in exact_roots:
-                    if possible_root.is_real is not True:
-                        continue
+                    for possible_root in exact_roots:
+                        if possible_root.is_real is not True:
+                            continue
 
-                    numeric_root = float(sp.N(possible_root))
+                        numeric_root = float(sp.N(possible_root))
 
-                    if abs(numeric_root - root) <= 1e-6:
-                        symbolic_root = possible_root
-                        break
+                        if abs(numeric_root - root) <= 1e-6:
+                            symbolic_root = possible_root
+                            break
 
-            except (
-                ValueError,
-                TypeError,
-                NotImplementedError,
-                OverflowError
-            ):
-                pass
+                except (
+                    ValueError,
+                    TypeError,
+                    NotImplementedError,
+                    OverflowError
+                ):
+                    pass
 
             left_available = side_is_available(root, -1)
             right_available = side_is_available(root, 1)
 
             if not left_available and not right_available:
-                continue
+             continue
 
             left_limit = None
             right_limit = None
@@ -962,8 +1175,6 @@ class EquationEngine:
             })
 
         return classifications
-
-
 
     def generate_coordinates(
         self,
