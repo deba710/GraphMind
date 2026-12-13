@@ -213,10 +213,16 @@ button {
   accent-color: var(--accent);
 }
 
+button:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .workspace {
   height: calc(100vh - 60px);
   display: grid;
-  grid-template-columns: 288px minmax(420px, 1fr) 304px;
+  grid-template-columns: 304px minmax(420px, 1fr) 304px;
   overflow: hidden;
 }
 
@@ -289,8 +295,23 @@ button {
 
 .equation-editor {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 18px;
+}
+
+.equation-list {
+  display: grid;
+  gap: 8px;
+}
+
+.equation-item {
+  display: grid;
+  gap: 5px;
+  transition: opacity 140ms ease;
+}
+
+.equation-item--hidden {
+  opacity: 0.58;
 }
 
 .equation-row {
@@ -298,11 +319,6 @@ button {
   grid-template-columns: 26px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  transition: opacity 140ms ease;
-}
-
-.equation-row--muted {
-  opacity: 0.6;
 }
 
 .equation-index {
@@ -337,6 +353,25 @@ button {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+.equation-input-wrap--invalid {
+  border-color: var(--danger);
+}
+
+.equation-input-wrap--invalid:focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px rgba(180, 35, 24, 0.14);
+}
+
+.equation-input-wrap--syntax-ok:not(:focus-within) {
+  border-color: var(--border-strong);
+}
+
+.equation-field-label {
+  display: inline-flex;
+  align-items: center;
+  cursor: text;
+}
+
 .equation-prefix {
   padding-left: 10px;
   color: var(--muted);
@@ -364,8 +399,22 @@ button {
   font-size: 12px;
 }
 
-.equation-remove,
-.equation-visibility-hint {
+.equation-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 2px;
+}
+
+.equation-status-icon--ok {
+  color: var(--accent);
+}
+
+.equation-status-icon--error {
+  color: var(--danger);
+}
+
+.equation-remove {
   width: 28px;
   height: 28px;
   margin-right: 4px;
@@ -376,29 +425,90 @@ button {
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
+  transition: color 120ms ease, background-color 120ms ease;
 }
 
-.equation-remove:hover {
+.equation-remove:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-subtle);
 }
 
-.add-equation {
+.equation-remove:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.equation-error {
+  margin: 0 0 0 34px;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 500;
+}
+
+.equation-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-left: 34px;
+}
+
+.add-equation,
+.syntax-guide-toggle {
   width: fit-content;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: 34px;
-  padding: 4px 2px;
+  padding: 4px 4px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--accent);
   font-size: 12px;
+}
+
+.add-equation {
+  color: var(--accent);
   font-weight: 650;
 }
 
 .add-equation:hover {
   color: var(--accent-hover);
+}
+
+.syntax-guide-toggle {
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.syntax-guide-toggle:hover {
+  color: var(--text);
+}
+
+.syntax-guide {
+  margin-left: 34px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  display: grid;
+  gap: 5px;
+}
+
+.syntax-guide-row {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.syntax-guide-row code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text);
 }
 
 .control-section {
@@ -438,6 +548,11 @@ button {
   font-size: 11px;
 }
 
+.math-badge--invalid {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .interval-grid,
 .sampling-row {
   display: grid;
@@ -475,6 +590,16 @@ button {
 .interval-grid input:focus,
 .sampling-row input[type="number"]:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.interval-grid input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.interval-grid input[aria-invalid="true"]:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px rgba(180, 35, 24, 0.14);
 }
 
 .field-error {
@@ -532,6 +657,10 @@ button {
 
 .graph-action-button:active {
   transform: translateY(1px);
+}
+
+.graph-action-button--muted {
+  opacity: 0.85;
 }
 
 .graph-action-hint {

@@ -1,105 +1,87 @@
-import { Eye, EyeOff, Plus, X } from 'lucide-react'
-import type { EquationItem } from '../../types/workspace'
-import { MathText } from '../common/MathText'
+import { HelpCircle, Plus } from 'lucide-react'
+import { useState } from 'react'
+import type { ValidatedEquation } from '../../types/workspace'
+import { EquationRow } from './EquationRow'
 
 interface EquationEditorProps {
-  equations: EquationItem[]
+  equations: ValidatedEquation[]
+  lastAddedId: string | null
+  onAutoFocusHandled: () => void
   onChangeExpression: (id: string, expression: string) => void
   onToggleVisibility: (id: string) => void
   onAddEquation: () => void
-  onRemoveEquation: (id: string) => void
+  onRemoveOrResetEquation: (id: string) => void
+  onSubmit: () => void
 }
 
 export function EquationEditor({
   equations,
+  lastAddedId,
+  onAutoFocusHandled,
   onChangeExpression,
   onToggleVisibility,
   onAddEquation,
-  onRemoveEquation,
+  onRemoveOrResetEquation,
+  onSubmit,
 }: EquationEditorProps) {
+  const [showSyntaxGuide, setShowSyntaxGuide] = useState(false)
+
   return (
     <div className="equation-editor">
-      {equations.map((equation, index) => {
-        const showClearOrRemove =
-          equations.length > 1 || equation.expression.length > 0
-
-        return (
-          <div
-            className={`equation-row ${equation.visible ? '' : 'equation-row--muted'}`}
+      <div className="equation-list">
+        {equations.map((equation, index) => (
+          <EquationRow
             key={equation.id}
-          >
-            <button
-              type="button"
-              className="equation-index"
-              style={{
-                backgroundColor: equation.visible ? equation.color : 'transparent',
-                borderColor: equation.color,
-                color: equation.visible ? '#ffffff' : equation.color,
-              }}
-              aria-label={
-                equation.visible
-                  ? `Hide equation ${index + 1}`
-                  : `Show equation ${index + 1}`
-              }
-              title={equation.visible ? 'Visible on graph' : 'Hidden on graph'}
-              onClick={() => onToggleVisibility(equation.id)}
-            >
-              {equation.visible ? (
-                <span>{index + 1}</span>
-              ) : (
-                <EyeOff size={12} />
-              )}
-            </button>
+            equation={equation}
+            index={index}
+            totalEquations={equations.length}
+            shouldAutoFocus={equation.id === lastAddedId}
+            onAutoFocusHandled={onAutoFocusHandled}
+            onChangeExpression={onChangeExpression}
+            onToggleVisibility={onToggleVisibility}
+            onRemoveOrReset={onRemoveOrResetEquation}
+            onSubmit={onSubmit}
+          />
+        ))}
+      </div>
 
-            <label className="equation-input-wrap">
-              <span className="sr-only">Equation {index + 1}</span>
-              <span className="equation-prefix" aria-hidden="true">
-                <MathText tex="y =" />
-              </span>
-              <input
-                className="equation-input"
-                type="text"
-                value={equation.expression}
-                onChange={(event) =>
-                  onChangeExpression(equation.id, event.target.value)
-                }
-                placeholder="Enter an expression"
-                aria-label={`Equation ${index + 1} expression`}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              {showClearOrRemove && (
-                <button
-                  type="button"
-                  className="equation-remove"
-                  aria-label={
-                    equations.length > 1
-                      ? `Remove equation ${index + 1}`
-                      : 'Clear equation'
-                  }
-                  onClick={() => onRemoveEquation(equation.id)}
-                >
-                  <X size={14} />
-                </button>
-              )}
-              {!showClearOrRemove && (
-                <span className="equation-visibility-hint" aria-hidden="true">
-                  <Eye size={13} />
-                </span>
-              )}
-            </label>
-          </div>
-        )
-      })}
+      <div className="equation-editor-footer">
+        <button
+          className="add-equation"
+          type="button"
+          onClick={onAddEquation}
+        >
+          <Plus size={15} />
+          Add equation
+        </button>
 
-      <button
-        className="add-equation"
-        type="button"
-        onClick={onAddEquation}
-      >
-        <Plus size={15} />
-        Add equation
-      </button>
+        <button
+          type="button"
+          className="syntax-guide-toggle"
+          aria-expanded={showSyntaxGuide}
+          onClick={() => setShowSyntaxGuide((prev) => !prev)}
+        >
+          <HelpCircle size={13} />
+          <span>Syntax</span>
+        </button>
+      </div>
+
+      {showSyntaxGuide && (
+        <div className="syntax-guide" role="region" aria-label="Supported expression syntax">
+          <p className="syntax-guide-row">
+            <strong>Variable &amp; constants:</strong> <code>x</code>, <code>pi</code>, <code>e</code>
+          </p>
+          <p className="syntax-guide-row">
+            <strong>Operators:</strong> <code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>^</code> <code>**</code> <code>%</code>
+          </p>
+          <p className="syntax-guide-row">
+            <strong>Functions:</strong> <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>log</code>, <code>sqrt</code>, <code>abs</code>
+          </p>
+          <p className="syntax-guide-row">
+            <strong>Implicit multiply:</strong> <code>2x</code>, <code>3(x+1)</code>, <code>(x+1)/(x-2)</code>
+          </p>
+        </div>
+      )}
     </div>
   )
 }

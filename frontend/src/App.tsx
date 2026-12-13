@@ -17,18 +17,23 @@ function App() {
       />
       <Workspace
         equations={workspace.equations}
-        interval={workspace.interval}
+        lastAddedId={workspace.lastAddedId}
+        intervalInputs={workspace.intervalInputs}
+        intervalValidation={workspace.intervalValidation}
+        displayInterval={workspace.displayInterval}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
-        isIntervalValid={workspace.isIntervalValid}
-        hasExpression={workspace.hasExpression}
+        hasNonEmptyEquation={workspace.hasNonEmptyEquation}
+        hasInvalidEquation={workspace.hasInvalidEquation}
         isGraphExpanded={workspace.isGraphExpanded}
         statusMessage={workspace.statusMessage}
+        onAutoFocusHandled={workspace.clearLastAddedId}
         onChangeExpression={workspace.updateExpression}
         onToggleVisibility={workspace.toggleEquationVisibility}
         onAddEquation={workspace.addEquation}
-        onRemoveEquation={workspace.removeEquation}
-        onUpdateInterval={workspace.updateInterval}
+        onRemoveOrResetEquation={workspace.removeEquation}
+        onUpdateXMin={workspace.updateXMin}
+        onUpdateXMax={workspace.updateXMax}
         onUpdateSamplingPoints={workspace.updateSamplingPoints}
         onToggleAdaptiveSampling={workspace.toggleAdaptiveSampling}
         onResetWorkspace={workspace.resetWorkspace}

@@ -5,9 +5,34 @@ export interface EquationItem {
   visible: boolean
 }
 
+export type ExpressionValidationStatus = 'empty' | 'valid' | 'invalid'
+
+export interface ExpressionValidationResult {
+  status: ExpressionValidationStatus
+  message: string | null
+}
+
+export interface ValidatedEquation extends EquationItem {
+  validation: ExpressionValidationResult
+}
+
 export interface GraphInterval {
   xMin: number
   xMax: number
+}
+
+export interface IntervalInputState {
+  xMinInput: string
+  xMaxInput: string
+}
+
+export interface IntervalValidationResult {
+  isValid: boolean
+  xMin: number | null
+  xMax: number | null
+  xMinError: string | null
+  xMaxError: string | null
+  rangeError: string | null
 }
 
 export interface SamplingConfig {

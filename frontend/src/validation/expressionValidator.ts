@@ -1,0 +1,455 @@
+import type { ExpressionValidationResult } from '../types/workspace'
+
+const SUPPORTED_FUNCTIONS = new Set([
+  'sin',
+  'cos',
+  'tan',
+  'exp',
+  'log',
+  'sqrt',
+  'abs',
+])
+
+const SUPPORTED_CONSTANTS = new Set(['pi', 'e'])
+
+type TokenType =
+  | 'number'
+  | 'ident'
+  | 'op'
+  | 'lparen'
+  | 'rparen'
+  | 'eof'
+
+interface Token {
+  type: TokenType
+  value: string
+  position: number
+}
+
+class ValidationSyntaxError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ValidationSyntaxError'
+  }
+}
+
+function stripOptionalLeadingAssignment(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^[yY]\s*=(.*)$/.exec(trimmed)
+  if (!match) {
+    return trimmed
+  }
+  const rhs = match[1].trim()
+  if (!rhs) {
+    throw new ValidationSyntaxError("Enter an expression after 'y ='.")
+  }
+  return rhs
+}
+
+function tokenizeExpression(input: string): Token[] {
+  const tokens: Token[] = []
+  let index = 0
+
+  while (index < input.length) {
+    const ch = input[index]
+
+    if (/\s/.test(ch)) {
+      index += 1
+      continue
+    }
+
+    if (ch === '=') {
+      throw new ValidationSyntaxError(
+        "Unexpected '='. Only an optional leading 'y =' is supported.",
+      )
+    }
+
+    if (ch === ',') {
+      throw new ValidationSyntaxError(
+        'Functions accept a single argument only.',
+      )
+    }
+
+    if (ch === '(') {
+      tokens.push({ type: 'lparen', value: '(', position: index })
+      index += 1
+      continue
+    }
+
+    if (ch === ')') {
+      tokens.push({ type: 'rparen', value: ')', position: index })
+      index += 1
+      continue
+    }
+
+    if (ch === '*') {
+      if (input[index + 1] === '*') {
+        if (input[index + 2] === '*') {
+          throw new ValidationSyntaxError("Unexpected operator '***'.")
+        }
+        tokens.push({ type: 'op', value: '**', position: index })
+        index += 2
+      } else {
+        tokens.push({ type: 'op', value: '*', position: index })
+        index += 1
+      }
+      continue
+    }
+
+    if (
+      ch === '+' ||
+      ch === '-' ||
+      ch === '/' ||
+      ch === '^' ||
+      ch === '%'
+    ) {
+      if (ch === '^' && input[index + 1] === '^') {
+        throw new ValidationSyntaxError("Unexpected operator '^^'.")
+      }
+      tokens.push({ type: 'op', value: ch, position: index })
+      index += 1
+      continue
+    }
+
+    if (/[0-9.]/.test(ch)) {
+      const start = index
+      let dotCount = 0
+      let hasDigit = false
+
+      while (index < input.length && /[0-9.]/.test(input[index])) {
+        if (input[index] === '.') {
+          dotCount += 1
+          if (dotCount > 1) {
+            throw new ValidationSyntaxError(
+              'Invalid number format with multiple decimal points.',
+            )
+          }
+        } else {
+          hasDigit = true
+        }
+        index += 1
+      }
+
+      if (!hasDigit) {
+        throw new ValidationSyntaxError("Invalid standalone decimal point '.'.")
+      }
+
+      // Support scientific notation like 1e-5, 1E-5, or 2.5e3 only when followed by digits
+      if (
+        (input[index] === 'e' || input[index] === 'E') &&
+        /[+-]?[0-9]/.test(input.slice(index + 1, index + 3))
+      ) {
+        index += 1
+        if (input[index] === '+' || input[index] === '-') {
+          index += 1
+        }
+        if (index >= input.length || !/[0-9]/.test(input[index])) {
+          throw new ValidationSyntaxError('Incomplete exponent in number.')
+        }
+        while (index < input.length && /[0-9]/.test(input[index])) {
+          index += 1
+        }
+      }
+
+      tokens.push({
+        type: 'number',
+        value: input.slice(start, index),
+        position: start,
+      })
+      continue
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = index
+      while (index < input.length && /[A-Za-z0-9_]/.test(input[index])) {
+        index += 1
+      }
+      const ident = input.slice(start, index)
+
+      // Handle implicit multiplication written without spaces like 2x? (Number handled above)
+      // Validate identifier against backend's supported vocabulary
+      if (
+        ident !== 'x' &&
+        !SUPPORTED_CONSTANTS.has(ident) &&
+        !SUPPORTED_FUNCTIONS.has(ident)
+      ) {
+        throw new ValidationSyntaxError(
+          `Unknown identifier "${ident}". Use variable x, constants (pi, e), or supported functions.`,
+        )
+      }
+
+      tokens.push({ type: 'ident', value: ident, position: start })
+      continue
+    }
+
+    throw new ValidationSyntaxError(`Unsupported character "${ch}".`)
+  }
+
+  tokens.push({ type: 'eof', value: '', position: input.length })
+  return tokens
+}
+
+function insertImplicitMultiplication(tokens: Token[]): Token[] {
+  const expanded: Token[] = []
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const current = tokens[i]
+    expanded.push(current)
+
+    const next = tokens[i + 1]
+    if (!next || next.type === 'eof') {
+      continue
+    }
+
+    // Matches backend's add_implicit_multiplication:
+    // 1) (\d)(?=x\b) -> digit-ending number followed by x
+    // 2) (\d|x|\))(?=\() -> digit-ending number, x, or ) followed by (
+    // 3) \)(?=x\b) -> ) followed by x
+    const endsWithDigit =
+      current.type === 'number' && /\d$/.test(current.value)
+    const isNumberToX =
+      endsWithDigit &&
+      next.type === 'ident' &&
+      next.value === 'x'
+    const isOperandToLParen =
+      (endsWithDigit ||
+        (current.type === 'ident' && current.value === 'x') ||
+        current.type === 'rparen') &&
+      next.type === 'lparen'
+    const isRParenToX =
+      current.type === 'rparen' &&
+      next.type === 'ident' &&
+      next.value === 'x'
+
+    if (isNumberToX || isOperandToLParen || isRParenToX) {
+      expanded.push({
+        type: 'op',
+        value: '*',
+        position: next.position,
+      })
+      continue
+    }
+
+    if (
+      current.type === 'number' &&
+      !endsWithDigit &&
+      ((next.type === 'ident' && next.value === 'x') ||
+        next.type === 'lparen')
+    ) {
+      const target = next.type === 'lparen' ? '(' : next.value
+      throw new ValidationSyntaxError(
+        `Use a trailing digit or explicit '*' after "${current.value}" before "${target}".`,
+      )
+    }
+
+    // Catch unsupported implicit multiplication patterns cleanly before parsing
+    if (
+      current.type === 'number' &&
+      next.type === 'ident' &&
+      next.value !== 'x'
+    ) {
+      throw new ValidationSyntaxError(
+        `Use explicit '*' between "${current.value}" and "${next.value}" (e.g. ${current.value}*${next.value}).`,
+      )
+    }
+
+    if (
+      current.type === 'rparen' &&
+      (next.type === 'number' ||
+        (next.type === 'ident' && next.value !== 'x'))
+    ) {
+      throw new ValidationSyntaxError(
+        `Use explicit '*' after ')' before "${next.value}".`,
+      )
+    }
+
+    if (
+      current.type === 'ident' &&
+      SUPPORTED_CONSTANTS.has(current.value) &&
+      next.type === 'lparen'
+    ) {
+      throw new ValidationSyntaxError(
+        `Use explicit '*' between constant "${current.value}" and '('.`,
+      )
+    }
+  }
+
+  return expanded
+}
+
+class ExpressionParser {
+  private readonly tokens: Token[]
+  private cursor = 0
+
+  constructor(tokens: Token[]) {
+    this.tokens = tokens
+  }
+
+  private peek(): Token {
+    return this.tokens[this.cursor]
+  }
+
+  private consume(): Token {
+    const token = this.tokens[this.cursor]
+    this.cursor += 1
+    return token
+  }
+
+  parse(): void {
+    this.parseAdditive()
+    const remaining = this.peek()
+    if (remaining.type !== 'eof') {
+      if (remaining.type === 'rparen') {
+        throw new ValidationSyntaxError("Unmatched closing parenthesis ')'.")
+      }
+      throw new ValidationSyntaxError(
+        `Unexpected token "${remaining.value}".`,
+      )
+    }
+  }
+
+  private parseAdditive(): void {
+    this.parseMultiplicative()
+    while (
+      this.peek().type === 'op' &&
+      (this.peek().value === '+' || this.peek().value === '-')
+    ) {
+      this.consume()
+      this.parseMultiplicative()
+    }
+  }
+
+  private parseMultiplicative(): void {
+    this.parseUnary()
+    while (
+      this.peek().type === 'op' &&
+      (this.peek().value === '*' ||
+        this.peek().value === '/' ||
+        this.peek().value === '%')
+    ) {
+      this.consume()
+      this.parseUnary()
+    }
+  }
+
+  private parseUnary(): void {
+    if (
+      this.peek().type === 'op' &&
+      (this.peek().value === '+' || this.peek().value === '-')
+    ) {
+      this.consume()
+      this.parseUnary()
+      return
+    }
+    this.parsePower()
+  }
+
+  private parsePower(): void {
+    this.parsePrimary()
+    if (
+      this.peek().type === 'op' &&
+      (this.peek().value === '^' || this.peek().value === '**')
+    ) {
+      this.consume()
+      this.parseUnary()
+    }
+  }
+
+  private parsePrimary(): void {
+    const token = this.peek()
+
+    if (token.type === 'number') {
+      this.consume()
+      return
+    }
+
+    if (token.type === 'ident') {
+      this.consume()
+      if (SUPPORTED_FUNCTIONS.has(token.value)) {
+        if (this.peek().type !== 'lparen') {
+          throw new ValidationSyntaxError(
+            `Function "${token.value}" must be followed by parentheses, e.g. ${token.value}(x).`,
+          )
+        }
+        this.consume()
+        if (this.peek().type === 'rparen') {
+          throw new ValidationSyntaxError(
+            `Function "${token.value}()" requires an argument.`,
+          )
+        }
+        this.parseAdditive()
+        if (this.peek().type !== 'rparen') {
+          throw new ValidationSyntaxError(
+            `Missing closing parenthesis ')' for ${token.value}(...).`,
+          )
+        }
+        this.consume()
+        return
+      }
+
+      if (token.value === 'x' || SUPPORTED_CONSTANTS.has(token.value)) {
+        return
+      }
+    }
+
+    if (token.type === 'lparen') {
+      this.consume()
+      if (this.peek().type === 'rparen') {
+        throw new ValidationSyntaxError('Parentheses cannot be empty.')
+      }
+      this.parseAdditive()
+      if (this.peek().type !== 'rparen') {
+        throw new ValidationSyntaxError("Missing closing parenthesis ')'.")
+      }
+      this.consume()
+      return
+    }
+
+    if (token.type === 'eof') {
+      throw new ValidationSyntaxError('Expression ended unexpectedly.')
+    }
+
+    if (token.type === 'rparen') {
+      throw new ValidationSyntaxError("Unexpected closing parenthesis ')'.")
+    }
+
+    throw new ValidationSyntaxError(
+      `Expected a number, variable, or '(' before "${token.value}".`,
+    )
+  }
+}
+
+export function validateExpressionSyntax(
+  rawExpression: string,
+): ExpressionValidationResult {
+  if (!rawExpression.trim()) {
+    return {
+      status: 'empty',
+      message: null,
+    }
+  }
+
+  try {
+    const normalized = stripOptionalLeadingAssignment(rawExpression)
+    const rawTokens = tokenizeExpression(normalized)
+    const tokens = insertImplicitMultiplication(rawTokens)
+    const parser = new ExpressionParser(tokens)
+    parser.parse()
+
+    return {
+      status: 'valid',
+      message: null,
+    }
+  } catch (error) {
+    if (error instanceof ValidationSyntaxError) {
+      return {
+        status: 'invalid',
+        message: error.message,
+      }
+    }
+    return {
+      status: 'invalid',
+      message: 'Invalid equation syntax.',
+    }
+  }
+}

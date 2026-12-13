@@ -1,27 +1,34 @@
 import type {
-  EquationItem,
   GraphInterval,
   GraphViewOptions,
+  IntervalInputState,
+  IntervalValidationResult,
   SamplingConfig,
+  ValidatedEquation,
 } from '../../types/workspace'
 import { AnalysisPanel } from '../analysis/AnalysisPanel'
 import { EquationPanel } from '../equation/EquationPanel'
 import { GraphWorkspace } from '../graph/GraphWorkspace'
 
 interface WorkspaceProps {
-  equations: EquationItem[]
-  interval: GraphInterval
+  equations: ValidatedEquation[]
+  lastAddedId: string | null
+  intervalInputs: IntervalInputState
+  intervalValidation: IntervalValidationResult
+  displayInterval: GraphInterval
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
-  isIntervalValid: boolean
-  hasExpression: boolean
+  hasNonEmptyEquation: boolean
+  hasInvalidEquation: boolean
   isGraphExpanded: boolean
   statusMessage: string
+  onAutoFocusHandled: () => void
   onChangeExpression: (id: string, expression: string) => void
   onToggleVisibility: (id: string) => void
   onAddEquation: () => void
-  onRemoveEquation: (id: string) => void
-  onUpdateInterval: (field: keyof GraphInterval, value: number) => void
+  onRemoveOrResetEquation: (id: string) => void
+  onUpdateXMin: (value: string) => void
+  onUpdateXMax: (value: string) => void
   onUpdateSamplingPoints: (value: number) => void
   onToggleAdaptiveSampling: () => void
   onResetWorkspace: () => void
@@ -31,18 +38,23 @@ interface WorkspaceProps {
 
 export function Workspace({
   equations,
-  interval,
+  lastAddedId,
+  intervalInputs,
+  intervalValidation,
+  displayInterval,
   sampling,
   viewOptions,
-  isIntervalValid,
-  hasExpression,
+  hasNonEmptyEquation,
+  hasInvalidEquation,
   isGraphExpanded,
   statusMessage,
+  onAutoFocusHandled,
   onChangeExpression,
   onToggleVisibility,
   onAddEquation,
-  onRemoveEquation,
-  onUpdateInterval,
+  onRemoveOrResetEquation,
+  onUpdateXMin,
+  onUpdateXMax,
   onUpdateSamplingPoints,
   onToggleAdaptiveSampling,
   onResetWorkspace,
@@ -56,14 +68,19 @@ export function Workspace({
       <aside className="left-panel" aria-label="Equation workspace">
         <EquationPanel
           equations={equations}
-          interval={interval}
+          lastAddedId={lastAddedId}
+          intervalInputs={intervalInputs}
+          intervalValidation={intervalValidation}
           sampling={sampling}
-          isIntervalValid={isIntervalValid}
+          hasNonEmptyEquation={hasNonEmptyEquation}
+          hasInvalidEquation={hasInvalidEquation}
+          onAutoFocusHandled={onAutoFocusHandled}
           onChangeExpression={onChangeExpression}
           onToggleVisibility={onToggleVisibility}
           onAddEquation={onAddEquation}
-          onRemoveEquation={onRemoveEquation}
-          onUpdateInterval={onUpdateInterval}
+          onRemoveOrResetEquation={onRemoveOrResetEquation}
+          onUpdateXMin={onUpdateXMin}
+          onUpdateXMax={onUpdateXMax}
           onUpdateSamplingPoints={onUpdateSamplingPoints}
           onToggleAdaptiveSampling={onToggleAdaptiveSampling}
           onResetWorkspace={onResetWorkspace}
@@ -73,11 +90,11 @@ export function Workspace({
 
       <section className="graph-panel" aria-label="Graph workspace">
         <GraphWorkspace
-          interval={interval}
+          interval={displayInterval}
           sampling={sampling}
           viewOptions={viewOptions}
-          isIntervalValid={isIntervalValid}
-          hasExpression={hasExpression}
+          isIntervalValid={intervalValidation.isValid}
+          hasExpression={hasNonEmptyEquation}
           isExpanded={isGraphExpanded}
           statusMessage={statusMessage}
           onToggleExpand={onToggleExpand}
@@ -85,7 +102,7 @@ export function Workspace({
       </section>
 
       <aside className="right-panel" aria-label="Mathematical analysis">
-        <AnalysisPanel hasExpression={hasExpression} />
+        <AnalysisPanel hasExpression={hasNonEmptyEquation} />
       </aside>
     </main>
   )
