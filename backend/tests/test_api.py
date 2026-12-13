@@ -266,3 +266,26 @@ def test_unresolved_domain_remains_unresolved():
 
     assert domain["status"] == "unresolved"
     assert domain["domain"] is None
+
+def test_samples_below_minimum_rejected():
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "x**2",
+            "samples": 1
+        }
+    )
+
+    assert response.status_code == 422
+
+
+def test_samples_above_maximum_rejected():
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "x**2",
+            "samples": 10001
+        }
+    )
+
+    assert response.status_code == 422
