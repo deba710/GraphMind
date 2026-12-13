@@ -1,8 +1,6 @@
-
-fastapi
-uvicorn[standard]
-numpy
-sympy
-scipy
-pytest
-httpx2
+fastapi==0.167.0
+pydantic==2.14.4
+uvicorn[standard]==0.56.0
+numpy==2.5.5
+sympy==1.14.0
+scipy==1.18.1

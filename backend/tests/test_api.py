@@ -289,3 +289,148 @@ def test_samples_above_maximum_rejected():
     )
 
     assert response.status_code == 422
+
+
+def test_health_endpoint():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_cors_preflight_allows_configured_origin(monkeypatch):
+    from main import create_app
+
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        "https://graphmind.vercel.app, https://custom.graphmind.dev/",
+    )
+    monkeypatch.delenv("CORS_ORIGIN_REGEX", raising=False)
+
+    cors_client = TestClient(create_app())
+    response = cors_client.options(
+        "/api/v1/graph",
+        headers={
+            "Origin": "https://graphmind.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert (
+        response.headers.get("access-control-allow-origin")
+        == "https://graphmind.vercel.app"
+    )
+    allow_methods = response.headers.get("access-control-allow-methods", "")
+    assert "POST" in allow_methods
+    assert "GET" in allow_methods
+
+
+def test_cors_response_headers_for_allowed_origin_and_regex(monkeypatch):
+    from main import create_app
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://graphmind.vercel.app")
+    monkeypatch.setenv("CORS_ORIGIN_REGEX", r"https://graphmind-.*\.vercel\.app")
+
+    cors_client = TestClient(create_app())
+
+    exact_response = cors_client.get(
+        "/health",
+        headers={"Origin": "https://graphmind.vercel.app"},
+    )
+    assert exact_response.status_code == 200
+    assert (
+        exact_response.headers.get("access-control-allow-origin")
+        == "https://graphmind.vercel.app"
+    )
+    assert "access-control-allow-credentials" not in exact_response.headers
+
+    preview_response = cors_client.get(
+        "/health",
+        headers={"Origin": "https://graphmind-git-main.vercel.app"},
+    )
+    assert preview_response.status_code == 200
+    assert (
+        preview_response.headers.get("access-control-allow-origin")
+        == "https://graphmind-git-main.vercel.app"
+    )
+
+
+def test_cors_disallowed_origin_omits_allow_origin(monkeypatch):
+    from main import create_app
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://graphmind.vercel.app")
+    monkeypatch.delenv("CORS_ORIGIN_REGEX", raising=False)
+
+    cors_client = TestClient(create_app())
+
+    preflight = cors_client.options(
+        "/api/v1/graph",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert preflight.status_code == 400
+    assert "access-control-allow-origin" not in preflight.headers
+
+    get_response = cors_client.get(
+        "/health",
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert get_response.status_code == 200
+    assert "access-control-allow-origin" not in get_response.headers
+
+
+def test_oversized_equation_rejected():
+    response = client.post(
+        "/api/v1/graph",
+        json={"equation": "x+" * 251 + "1"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_blank_equation_rejected():
+    response = client.post(
+        "/api/v1/graph",
+        json={"equation": "   "},
+    )
+
+    assert response.status_code == 422
+
+
+def test_invalid_intervals_rejected():
+    equal_bounds = client.post(
+        "/api/v1/graph",
+        json={"equation": "x**2", "x_min": 5, "x_max": 5},
+    )
+    assert equal_bounds.status_code == 422
+
+    reversed_bounds = client.post(
+        "/api/v1/graph",
+        json={"equation": "x**2", "x_min": 10, "x_max": -10},
+    )
+    assert reversed_bounds.status_code == 422
+
+
+def test_unexpected_exception_returns_safe_json_500(monkeypatch, caplog):
+    from engine.equation_engine import equation_engine
+
+    def raise_unexpected(*args, **kwargs):
+        raise RuntimeError("sensitive internal detail")
+
+    monkeypatch.setattr(equation_engine, "analyze_equation", raise_unexpected)
+
+    response = client.post(
+        "/api/v1/graph",
+        json={"equation": "x**2"},
+    )
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert "sensitive internal detail" not in detail
+    assert "Traceback" not in detail
+    assert "Unhandled error while processing graph request" in caplog.text

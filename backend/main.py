@@ -1,65 +1,144 @@
+import logging
+import math
+import os
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
 
-app = FastAPI(
-    title="GraphMind API",
-    description="Mathematical Graphing and Equation Discovery Engine",
-    version="0.3.0"
-)
+logger = logging.getLogger("graphmind.api")
+
+MAX_EQUATION_LENGTH = 500
+
+DEFAULT_LOCAL_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+
+
+def parse_cors_origins(raw_origins: str | None) -> list[str]:
+    if raw_origins is None:
+        return list(DEFAULT_LOCAL_CORS_ORIGINS)
+
+    return [
+        origin.strip().rstrip("/")
+        for origin in raw_origins.split(",")
+        if origin.strip()
+    ]
 
 
 class GraphRequest(BaseModel):
-    equation: str
+    equation: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
     x_min: float = -10
     x_max: float = 10
     samples: int = Field(default=500, ge=2, le=10000)
     adaptive: bool = False
 
+    @field_validator("equation")
+    @classmethod
+    def validate_equation_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Equation cannot be empty")
+        return value
 
-@app.get("/")
-def home():
-    return {
-        "project": "GraphMind",
-        "message": "Mathematical Engine is running!",
-        "status": "online"
-    }
+    @field_validator("x_min", "x_max")
+    @classmethod
+    def validate_finite_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Interval bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_interval_order(self) -> "GraphRequest":
+        if self.x_min >= self.x_max:
+            raise ValueError("x_min must be smaller than x_max")
+        return self
 
 
-@app.post("/api/v1/graph")
-def generate_graph(request: GraphRequest):
+def create_app() -> FastAPI:
+    application = FastAPI(
+        title="GraphMind API",
+        description="Mathematical Graphing and Equation Discovery Engine",
+        version="0.3.0",
+    )
 
-    try:
-        analysis = equation_engine.analyze_equation(
-            request.equation,
-            request.x_min,
-            request.x_max,
-            request.samples
-        )
+    allowed_origins = parse_cors_origins(os.getenv("CORS_ORIGINS"))
+    origin_regex_raw = os.getenv("CORS_ORIGIN_REGEX")
+    allowed_origin_regex = (
+        origin_regex_raw.strip()
+        if origin_regex_raw and origin_regex_raw.strip()
+        else None
+    )
 
-        coordinates = equation_engine.generate_coordinates(
-            request.equation,
-            request.x_min,
-            request.x_max,
-            request.samples,
-            adaptive=request.adaptive
-        )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_origin_regex=allowed_origin_regex,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type"],
+    )
 
+    @application.get("/")
+    def home():
         return {
-            "success": True,
-            "equation": request.equation,
-            "adaptive": request.adaptive,
-            "total_points": len(coordinates),
-            "coordinates": coordinates,
-            "interval": analysis["interval"],
-            "domain": analysis["domain"],
-            "discontinuities": analysis["discontinuities"]
+            "project": "GraphMind",
+            "message": "Mathematical Engine is running!",
+            "status": "online",
         }
 
-    except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+    @application.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @application.post("/api/v1/graph")
+    def generate_graph(request: GraphRequest):
+        try:
+            analysis = equation_engine.analyze_equation(
+                request.equation,
+                request.x_min,
+                request.x_max,
+                request.samples,
+            )
+
+            coordinates = equation_engine.generate_coordinates(
+                request.equation,
+                request.x_min,
+                request.x_max,
+                request.samples,
+                adaptive=request.adaptive,
+            )
+
+            return {
+                "success": True,
+                "equation": request.equation,
+                "adaptive": request.adaptive,
+                "total_points": len(coordinates),
+                "coordinates": coordinates,
+                "interval": analysis["interval"],
+                "domain": analysis["domain"],
+                "discontinuities": analysis["discontinuities"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing graph request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing graph request",
+            ) from error
+
+    return application
+
+
+app = create_app()
