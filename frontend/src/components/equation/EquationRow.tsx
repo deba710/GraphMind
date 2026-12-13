@@ -1,10 +1,11 @@
-import { AlertCircle, Check, EyeOff, Trash2, X } from 'lucide-react'
+import { AlertCircle, Check, EyeOff, Loader2, Trash2, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import type { ValidatedEquation } from '../../types/workspace'
+import type { EquationPlotState, ValidatedEquation } from '../../types/workspace'
 import { MathText } from '../common/MathText'
 
 interface EquationRowProps {
   equation: ValidatedEquation
+  plotState?: EquationPlotState
   index: number
   totalEquations: number
   shouldAutoFocus: boolean
@@ -17,6 +18,7 @@ interface EquationRowProps {
 
 export function EquationRow({
   equation,
+  plotState,
   index,
   totalEquations,
   shouldAutoFocus,
@@ -27,8 +29,15 @@ export function EquationRow({
   onSubmit,
 }: EquationRowProps) {
   const inputRef = useRef<HTMLInputElement>(null)
-  const isInvalid = equation.validation.status === 'invalid'
-  const isSyntaxValid = equation.validation.status === 'valid'
+  const isSyntaxInvalid = equation.validation.status === 'invalid'
+  const isBackendError = !isSyntaxInvalid && plotState?.status === 'error'
+  const isInvalid = isSyntaxInvalid || isBackendError
+  const isLoading = !isSyntaxInvalid && plotState?.status === 'loading'
+  const isSyntaxValid =
+    equation.validation.status === 'valid' && !isBackendError && !isLoading
+  const errorMessage = isSyntaxInvalid
+    ? equation.validation.message
+    : plotState?.error ?? null
   const isLastEquation = totalEquations <= 1
   const canClearLast = isLastEquation && equation.expression.length > 0
   const errorId = `${equation.id}-error`
@@ -72,7 +81,10 @@ export function EquationRow({
         <div
           className={`equation-input-wrap ${isInvalid ? 'equation-input-wrap--invalid' : ''} ${isSyntaxValid ? 'equation-input-wrap--syntax-ok' : ''}`}
         >
-          <label className="equation-field-label" htmlFor={`${equation.id}-input`}>
+          <label
+            className="equation-field-label"
+            htmlFor={`${equation.id}-input`}
+          >
             <span className="sr-only">Equation {index + 1}</span>
             <span className="equation-prefix" aria-hidden="true">
               <MathText tex="y =" />
@@ -96,11 +108,21 @@ export function EquationRow({
             placeholder="e.g. x^2 - 4x + 3"
             aria-label={`Equation ${index + 1} expression`}
             aria-invalid={isInvalid}
-            aria-describedby={isInvalid ? errorId : undefined}
+            aria-describedby={isInvalid && errorMessage ? errorId : undefined}
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
           />
+
+          {isLoading && (
+            <span
+              className="equation-status-icon equation-status-icon--ok"
+              title="Evaluating equation"
+              aria-label="Evaluating equation"
+            >
+              <Loader2 size={13} className="spin-icon" />
+            </span>
+          )}
 
           {isSyntaxValid && (
             <span
@@ -115,7 +137,7 @@ export function EquationRow({
           {isInvalid && (
             <span
               className="equation-status-icon equation-status-icon--error"
-              title="Syntax issue"
+              title="Equation error"
               aria-hidden="true"
             >
               <AlertCircle size={13} />
@@ -145,9 +167,9 @@ export function EquationRow({
         </div>
       </div>
 
-      {isInvalid && equation.validation.message && (
+      {isInvalid && errorMessage && (
         <p id={errorId} className="equation-error" role="alert">
-          {equation.validation.message}
+          {errorMessage}
         </p>
       )}
     </div>

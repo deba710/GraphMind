@@ -1,10 +1,11 @@
 import { HelpCircle, Plus } from 'lucide-react'
 import { useState } from 'react'
-import type { ValidatedEquation } from '../../types/workspace'
+import type { EquationPlotState, ValidatedEquation } from '../../types/workspace'
 import { EquationRow } from './EquationRow'
 
 interface EquationEditorProps {
   equations: ValidatedEquation[]
+  plotStates: Record<string, EquationPlotState>
   lastAddedId: string | null
   onAutoFocusHandled: () => void
   onChangeExpression: (id: string, expression: string) => void
@@ -16,6 +17,7 @@ interface EquationEditorProps {
 
 export function EquationEditor({
   equations,
+  plotStates,
   lastAddedId,
   onAutoFocusHandled,
   onChangeExpression,
@@ -33,6 +35,7 @@ export function EquationEditor({
           <EquationRow
             key={equation.id}
             equation={equation}
+            plotState={plotStates[equation.id]}
             index={index}
             totalEquations={equations.length}
             shouldAutoFocus={equation.id === lastAddedId}
@@ -67,18 +70,28 @@ export function EquationEditor({
       </div>
 
       {showSyntaxGuide && (
-        <div className="syntax-guide" role="region" aria-label="Supported expression syntax">
+        <div
+          className="syntax-guide"
+          role="region"
+          aria-label="Supported expression syntax"
+        >
           <p className="syntax-guide-row">
-            <strong>Variable &amp; constants:</strong> <code>x</code>, <code>pi</code>, <code>e</code>
+            <strong>Variable &amp; constants:</strong> <code>x</code>,{' '}
+            <code>pi</code>, <code>e</code>
           </p>
           <p className="syntax-guide-row">
-            <strong>Operators:</strong> <code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>^</code> <code>**</code> <code>%</code>
+            <strong>Operators:</strong> <code>+</code> <code>-</code>{' '}
+            <code>*</code> <code>/</code> <code>^</code> <code>**</code>{' '}
+            <code>%</code>
           </p>
           <p className="syntax-guide-row">
-            <strong>Functions:</strong> <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>log</code>, <code>sqrt</code>, <code>abs</code>
+            <strong>Functions:</strong> <code>sin</code>, <code>cos</code>,{' '}
+            <code>tan</code>, <code>exp</code>, <code>log</code>,{' '}
+            <code>sqrt</code>, <code>abs</code>
           </p>
           <p className="syntax-guide-row">
-            <strong>Implicit multiply:</strong> <code>2x</code>, <code>3(x+1)</code>, <code>(x+1)/(x-2)</code>
+            <strong>Implicit multiply:</strong> <code>2x</code>,{' '}
+            <code>3(x+1)</code>, <code>(x+1)/(x-2)</code>
           </p>
         </div>
       )}

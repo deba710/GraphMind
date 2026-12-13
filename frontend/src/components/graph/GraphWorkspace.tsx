@@ -1,19 +1,39 @@
 import {
+  AlertCircle,
+  Loader2,
   Maximize2,
   Minimize2,
   RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import type { Theme } from '../../hooks/useTheme'
 import type {
+  EquationPlotState,
   GraphInterval,
   GraphViewOptions,
   SamplingConfig,
+  ValidatedEquation,
 } from '../../types/workspace'
+import {
+  buildPlotlyConfig,
+  buildPlotlyLayout,
+  buildPlotlyTraces,
+  computeInitialYRange,
+} from '../../utils/plotlyTransform'
 import { MathText } from '../common/MathText'
+import {
+  PlotlyCanvas,
+  type PlotlyCanvasHandle,
+  type ViewportRange,
+} from './PlotlyCanvas'
 
 interface GraphWorkspaceProps {
+  theme: Theme
+  equations: ValidatedEquation[]
+  plotStates: Record<string, EquationPlotState>
+  isPlotting: boolean
   interval: GraphInterval
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
@@ -29,7 +49,19 @@ function formatTick(value: number): string {
   return Object.is(rounded, -0) ? '0' : String(rounded)
 }
 
+function formatRangeValue(value: number): string {
+  if (Math.abs(value) >= 1000 || (Math.abs(value) > 0 && Math.abs(value) < 0.01)) {
+    return value.toExponential(2)
+  }
+  const rounded = Math.round(value * 100) / 100
+  return Object.is(rounded, -0) ? '0' : String(rounded)
+}
+
 export function GraphWorkspace({
+  theme,
+  equations,
+  plotStates,
+  isPlotting,
   interval,
   sampling,
   viewOptions,
@@ -39,6 +71,75 @@ export function GraphWorkspace({
   statusMessage,
   onToggleExpand,
 }: GraphWorkspaceProps) {
+  const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
+  const [viewport, setViewport] = useState<ViewportRange | null>(null)
+
+  const handleViewportChange = useCallback((nextViewport: ViewportRange) => {
+    setViewport(nextViewport)
+  }, [])
+
+  const traces = useMemo(
+    () => buildPlotlyTraces(equations, plotStates),
+    [equations, plotStates],
+  )
+
+  const visibleResponses = useMemo(
+    () =>
+      equations
+        .filter((eq) => eq.visible)
+        .map((eq) => plotStates[eq.id]?.data)
+        .filter((data): data is NonNullable<typeof data> => Boolean(data)),
+    [equations, plotStates],
+  )
+
+  const hasHiddenPlottedEquations = useMemo(
+    () =>
+      equations.some(
+        (eq) => !eq.visible && plotStates[eq.id]?.status === 'success',
+      ),
+    [equations, plotStates],
+  )
+
+  const plotErrors = useMemo(
+    () =>
+      equations
+        .map((eq, index) => ({
+          id: eq.id,
+          index: index + 1,
+          error: plotStates[eq.id]?.error ?? null,
+        }))
+        .filter(
+          (item): item is { id: string; index: number; error: string } =>
+            Boolean(item.error),
+        ),
+    [equations, plotStates],
+  )
+
+  const defaultXRange = useMemo<[number, number]>(
+    () => [interval.xMin, interval.xMax],
+    [interval.xMin, interval.xMax],
+  )
+
+  const defaultYRange = useMemo<[number, number]>(
+    () => computeInitialYRange(visibleResponses),
+    [visibleResponses],
+  )
+
+  const plotlyLayout = useMemo(
+    () =>
+      buildPlotlyLayout({
+        theme,
+        interval,
+        yRange: defaultYRange,
+        viewOptions,
+      }),
+    [theme, interval, defaultYRange, viewOptions],
+  )
+
+  const plotlyConfig = useMemo(() => buildPlotlyConfig(), [])
+
+  const hasActivePlot = traces.length > 0
+
   const xTicks = useMemo(() => {
     if (!isIntervalValid) return [-10, -5, 0, 5, 10]
     const span = interval.xMax - interval.xMin
@@ -59,6 +160,9 @@ export function GraphWorkspace({
     viewOptions.showAxes &&
     (!isIntervalValid || (interval.xMin <= 0 && interval.xMax >= 0))
 
+  const activeXRange = hasActivePlot && viewport ? viewport.xRange : defaultXRange
+  const activeYRange = hasActivePlot && viewport ? viewport.yRange : defaultYRange
+
   return (
     <div className="graph-container">
       <div className="graph-toolbar">
@@ -71,27 +175,30 @@ export function GraphWorkspace({
           <button
             className="icon-button"
             type="button"
-            disabled
+            disabled={!hasActivePlot}
             aria-label="Zoom in"
-            title="Available after plotting"
+            title={hasActivePlot ? 'Zoom in' : 'Available after plotting'}
+            onClick={() => plotlyCanvasRef.current?.zoomBy(0.75)}
           >
             <ZoomIn size={16} />
           </button>
           <button
             className="icon-button"
             type="button"
-            disabled
+            disabled={!hasActivePlot}
             aria-label="Zoom out"
-            title="Available after plotting"
+            title={hasActivePlot ? 'Zoom out' : 'Available after plotting'}
+            onClick={() => plotlyCanvasRef.current?.zoomBy(1.35)}
           >
             <ZoomOut size={16} />
           </button>
           <button
             className="icon-button"
             type="button"
-            disabled
+            disabled={!hasActivePlot}
             aria-label="Reset viewport"
-            title="Available after plotting"
+            title={hasActivePlot ? 'Reset viewport' : 'Available after plotting'}
+            onClick={() => plotlyCanvasRef.current?.resetView()}
           >
             <RotateCcw size={15} />
           </button>
@@ -108,8 +215,8 @@ export function GraphWorkspace({
         </div>
       </div>
 
-      <div className="graph-stage">
-        {viewOptions.showAxes && (
+      <div className={`graph-stage ${hasActivePlot ? 'graph-stage--plotted' : ''}`}>
+        {!hasActivePlot && viewOptions.showAxes && (
           <>
             <div className="axis-label axis-label-y" aria-hidden="true">
               <MathText tex="y" />
@@ -121,18 +228,48 @@ export function GraphWorkspace({
         )}
 
         <div
-          className={`plot-grid ${viewOptions.showGrid ? '' : 'plot-grid--no-grid'}`}
-          aria-label="Empty Cartesian graph canvas"
+          className={`plot-grid ${!hasActivePlot && !viewOptions.showGrid ? 'plot-grid--no-grid' : ''} ${hasActivePlot ? 'plot-grid--interactive' : ''}`}
+          aria-label={
+            hasActivePlot
+              ? 'Interactive Cartesian graph'
+              : 'Empty Cartesian graph canvas'
+          }
         >
-          {/* Reserved mount surface for interactive Plotly.js canvas in Milestone F2 */}
           <div
             id="graph-plot-surface"
             className="plot-surface-slot"
             data-plot-engine="plotly"
-            aria-hidden="true"
-          />
+          >
+            {hasActivePlot && (
+              <PlotlyCanvas
+                ref={plotlyCanvasRef}
+                traces={traces}
+                layout={plotlyLayout}
+                config={plotlyConfig}
+                defaultXRange={defaultXRange}
+                defaultYRange={defaultYRange}
+                onViewportChange={handleViewportChange}
+              />
+            )}
+          </div>
 
-          {viewOptions.showAxes && (
+          {isPlotting && (
+            <div className="graph-loading-pill" role="status" aria-live="polite">
+              <Loader2 size={14} className="spin-icon" />
+              <span>Evaluating...</span>
+            </div>
+          )}
+
+          {plotErrors.length > 0 && (
+            <div className="graph-error-banner" role="alert">
+              <AlertCircle size={14} />
+              <span>
+                Eq {plotErrors[0].index}: {plotErrors[0].error}
+              </span>
+            </div>
+          )}
+
+          {!hasActivePlot && viewOptions.showAxes && (
             <>
               <div className="axis axis-x" />
               {xAxisVisible && (
@@ -144,7 +281,7 @@ export function GraphWorkspace({
             </>
           )}
 
-          {viewOptions.showTicks && (
+          {!hasActivePlot && viewOptions.showTicks && (
             <>
               <div className="ticks-x" aria-hidden="true">
                 {xTicks.map((tick, index) => (
@@ -181,37 +318,59 @@ export function GraphWorkspace({
             </>
           )}
 
-          <div className="graph-empty-state">
-            <div className="empty-plot-icon" aria-hidden="true">
-              <svg viewBox="0 0 48 48">
-                <path d="M8 34.5c7-1 8.2-13.8 16-16.5 6-2.1 9.8 4.1 16-8" />
-                <circle cx="8" cy="34.5" r="2" />
-                <circle cx="40" cy="10" r="2" />
-              </svg>
+          {!hasActivePlot && (
+            <div className="graph-empty-state">
+              <div className="empty-plot-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48">
+                  <path d="M8 34.5c7-1 8.2-13.8 16-16.5 6-2.1 9.8 4.1 16-8" />
+                  <circle cx="8" cy="34.5" r="2" />
+                  <circle cx="40" cy="10" r="2" />
+                </svg>
+              </div>
+              <h3>
+                {isPlotting
+                  ? 'Computing graph coordinates'
+                  : hasHiddenPlottedEquations
+                    ? 'All plotted equations are hidden'
+                    : hasExpression
+                      ? 'Ready to graph'
+                      : 'Begin with an equation'}
+              </h3>
+              <p>
+                {isPlotting
+                  ? 'Fetching coordinates and discontinuity analysis from the mathematical engine.'
+                  : hasHiddenPlottedEquations
+                    ? 'Toggle equation visibility on the left panel to display a curve.'
+                    : hasExpression
+                      ? 'Select Graph or press Enter to evaluate and plot your equation.'
+                      : 'Enter an expression and select Graph to create and analyze your plot.'}
+              </p>
             </div>
-            <h3>
-              {hasExpression ? 'Graph canvas reserved' : 'Begin with an equation'}
-            </h3>
-            <p>
-              {hasExpression
-                ? 'Interactive Plotly rendering and backend evaluation will appear here.'
-                : 'Enter an expression and select Graph to create and analyze your plot.'}
-            </p>
-          </div>
+          )}
         </div>
       </div>
 
       <div className="graph-status">
         <span className="status-indicator">
-          <span className="status-dot" aria-hidden="true" />
+          <span
+            className={`status-dot ${plotErrors.length > 0 ? 'status-dot--error' : ''}`}
+            aria-hidden="true"
+          />
           <span>{statusMessage}</span>
         </span>
         <span className="status-divider" />
         <span>
-          x: {isIntervalValid ? `${interval.xMin} to ${interval.xMax}` : 'invalid'}
+          x:{' '}
+          {isIntervalValid
+            ? `${formatRangeValue(activeXRange[0])} to ${formatRangeValue(activeXRange[1])}`
+            : 'invalid'}
         </span>
         <span className="status-divider" />
-        <span>y: −10 to 10 (auto)</span>
+        <span>
+          {hasActivePlot
+            ? `y: ${formatRangeValue(activeYRange[0])} to ${formatRangeValue(activeYRange[1])}`
+            : 'y: −10 to 10 (auto)'}
+        </span>
         <span className="status-divider" />
         <span>
           {sampling.points} pts · {sampling.adaptive ? 'Adaptive' : 'Uniform'}

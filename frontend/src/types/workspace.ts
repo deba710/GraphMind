@@ -1,3 +1,5 @@
+import type { GraphResponsePayload } from '../services/graphTypes'
+
 export interface EquationItem {
   id: string
   expression: string
@@ -14,6 +16,15 @@ export interface ExpressionValidationResult {
 
 export interface ValidatedEquation extends EquationItem {
   validation: ExpressionValidationResult
+}
+
+export type EquationPlotStatus = 'idle' | 'loading' | 'success' | 'error'
+
+export interface EquationPlotState {
+  status: EquationPlotStatus
+  data: GraphResponsePayload | null
+  error: string | null
+  plottedExpression: string | null
 }
 
 export interface GraphInterval {

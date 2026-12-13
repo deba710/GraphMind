@@ -1,5 +1,6 @@
-import { LineChart, RotateCcw } from 'lucide-react'
+import { LineChart, Loader2, RotateCcw } from 'lucide-react'
 import type {
+  EquationPlotState,
   IntervalInputState,
   IntervalValidationResult,
   SamplingConfig,
@@ -10,6 +11,8 @@ import { IntervalControls } from './IntervalControls'
 
 interface EquationPanelProps {
   equations: ValidatedEquation[]
+  plotStates: Record<string, EquationPlotState>
+  isPlotting: boolean
   lastAddedId: string | null
   intervalInputs: IntervalInputState
   intervalValidation: IntervalValidationResult
@@ -31,6 +34,8 @@ interface EquationPanelProps {
 
 export function EquationPanel({
   equations,
+  plotStates,
+  isPlotting,
   lastAddedId,
   intervalInputs,
   intervalValidation,
@@ -72,6 +77,7 @@ export function EquationPanel({
 
       <EquationEditor
         equations={equations}
+        plotStates={plotStates}
         lastAddedId={lastAddedId}
         onAutoFocusHandled={onAutoFocusHandled}
         onChangeExpression={onChangeExpression}
@@ -120,13 +126,18 @@ export function EquationPanel({
         <button
           type="button"
           className={`graph-action-button ${canSubmitGraph ? '' : 'graph-action-button--muted'}`}
+          disabled={isPlotting}
           onClick={onGraphAction}
         >
-          <LineChart size={16} />
-          <span>Graph</span>
+          {isPlotting ? (
+            <Loader2 size={16} className="spin-icon" />
+          ) : (
+            <LineChart size={16} />
+          )}
+          <span>{isPlotting ? 'Graphing...' : 'Graph'}</span>
         </button>
         <p className="graph-action-hint">
-          Syntax is checked locally. Mathematical evaluation and plotting connect in the next milestone.
+          Coordinates and discontinuities are computed by the GraphMind mathematical engine.
         </p>
       </section>
     </div>

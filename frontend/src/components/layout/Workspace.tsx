@@ -1,4 +1,6 @@
+import type { Theme } from '../../hooks/useTheme'
 import type {
+  EquationPlotState,
   GraphInterval,
   GraphViewOptions,
   IntervalInputState,
@@ -11,7 +13,10 @@ import { EquationPanel } from '../equation/EquationPanel'
 import { GraphWorkspace } from '../graph/GraphWorkspace'
 
 interface WorkspaceProps {
+  theme: Theme
   equations: ValidatedEquation[]
+  plotStates: Record<string, EquationPlotState>
+  isPlotting: boolean
   lastAddedId: string | null
   intervalInputs: IntervalInputState
   intervalValidation: IntervalValidationResult
@@ -37,7 +42,10 @@ interface WorkspaceProps {
 }
 
 export function Workspace({
+  theme,
   equations,
+  plotStates,
+  isPlotting,
   lastAddedId,
   intervalInputs,
   intervalValidation,
@@ -68,6 +76,8 @@ export function Workspace({
       <aside className="left-panel" aria-label="Equation workspace">
         <EquationPanel
           equations={equations}
+          plotStates={plotStates}
+          isPlotting={isPlotting}
           lastAddedId={lastAddedId}
           intervalInputs={intervalInputs}
           intervalValidation={intervalValidation}
@@ -90,6 +100,10 @@ export function Workspace({
 
       <section className="graph-panel" aria-label="Graph workspace">
         <GraphWorkspace
+          theme={theme}
+          equations={equations}
+          plotStates={plotStates}
+          isPlotting={isPlotting}
           interval={displayInterval}
           sampling={sampling}
           viewOptions={viewOptions}

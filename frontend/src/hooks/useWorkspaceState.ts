@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { GraphViewOptions, SamplingConfig } from '../types/workspace'
 import { useEquations } from './useEquations'
+import { useGraphPlot } from './useGraphPlot'
 import { useIntervalState } from './useIntervalState'
 
 export function useWorkspaceState() {
@@ -17,21 +18,28 @@ export function useWorkspaceState() {
     showTicks: true,
   })
   const [isGraphExpanded, setIsGraphExpanded] = useState(false)
-  const [statusMessage, setStatusMessage] = useState('Ready')
+  const [validationNotice, setValidationNotice] = useState<string | null>(null)
+
+  const graphPlot = useGraphPlot({
+    equations: equationState.equations,
+    interval: intervalState.displayInterval,
+    isIntervalValid: intervalState.validation.isValid,
+    sampling,
+  })
 
   const updateExpression = (id: string, expression: string) => {
     equationState.updateExpression(id, expression)
-    setStatusMessage('Ready')
+    setValidationNotice(null)
   }
 
   const updateXMin = (value: string) => {
     intervalState.updateXMinInput(value)
-    setStatusMessage('Ready')
+    setValidationNotice(null)
   }
 
   const updateXMax = (value: string) => {
     intervalState.updateXMaxInput(value)
-    setStatusMessage('Ready')
+    setValidationNotice(null)
   }
 
   const updateSamplingPoints = (value: number) => {
@@ -56,31 +64,75 @@ export function useWorkspaceState() {
   const resetWorkspace = () => {
     equationState.resetEquations()
     intervalState.resetInterval()
+    graphPlot.resetPlots()
     setSampling({ points: 500, adaptive: false })
-    setStatusMessage('Ready')
+    setValidationNotice(null)
   }
 
-  const triggerGraphPlaceholder = () => {
+  const triggerGraph = () => {
     if (!intervalState.validation.isValid) {
-      setStatusMessage('Fix the x interval bounds before graphing')
+      setValidationNotice('Fix the x interval bounds before graphing')
       return
     }
     if (!equationState.hasNonEmptyEquation) {
-      setStatusMessage('Enter at least one equation expression first')
+      setValidationNotice('Enter at least one equation expression first')
       return
     }
     if (equationState.hasInvalidEquation) {
-      setStatusMessage('Fix expression syntax errors before graphing')
+      setValidationNotice('Fix expression syntax errors before graphing')
       return
     }
     if (!equationState.hasPlottableEquation) {
-      setStatusMessage('Enable visibility on at least one equation')
+      setValidationNotice('Enable visibility on at least one equation')
       return
     }
-    setStatusMessage(
-      'Syntax checks passed — engine plotting connects in the next milestone',
-    )
+    setValidationNotice(null)
+    graphPlot.plotNow()
   }
+
+  const isPlotting = useMemo(
+    () =>
+      Object.values(graphPlot.plotStates).some(
+        (state) => state.status === 'loading',
+      ),
+    [graphPlot.plotStates],
+  )
+
+  const plotSummary = useMemo(() => {
+    let plottedVisibleCount = 0
+    let errorCount = 0
+    let firstError: string | null = null
+
+    for (const eq of equationState.equations) {
+      const state = graphPlot.plotStates[eq.id]
+      if (!state) continue
+      if (state.status === 'success' && state.data && eq.visible) {
+        plottedVisibleCount += 1
+      } else if (state.status === 'error' && state.error) {
+        errorCount += 1
+        if (!firstError) {
+          firstError = state.error
+        }
+      }
+    }
+
+    return { plottedVisibleCount, errorCount, firstError }
+  }, [equationState.equations, graphPlot.plotStates])
+
+  const statusMessage = useMemo(() => {
+    if (validationNotice) return validationNotice
+    if (isPlotting) return 'Plotting...'
+    if (plotSummary.errorCount > 0 && plotSummary.plottedVisibleCount === 0) {
+      return plotSummary.firstError ?? 'Graph request failed'
+    }
+    if (plotSummary.errorCount > 0) {
+      return `Plotted ${plotSummary.plottedVisibleCount} · ${plotSummary.errorCount} error`
+    }
+    if (plotSummary.plottedVisibleCount > 0) {
+      return `Plotted ${plotSummary.plottedVisibleCount} equation${plotSummary.plottedVisibleCount > 1 ? 's' : ''}`
+    }
+    return 'Ready'
+  }, [validationNotice, isPlotting, plotSummary])
 
   return {
     equations: equationState.equations,
@@ -96,6 +148,8 @@ export function useWorkspaceState() {
     sampling,
     viewOptions,
     isGraphExpanded,
+    plotStates: graphPlot.plotStates,
+    isPlotting,
     statusMessage,
     updateExpression,
     toggleEquationVisibility: equationState.toggleVisibility,
@@ -109,6 +163,6 @@ export function useWorkspaceState() {
     toggleViewOption,
     toggleGraphExpanded,
     resetWorkspace,
-    triggerGraphPlaceholder,
+    triggerGraph,
   }
 }

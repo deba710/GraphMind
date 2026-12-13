@@ -16,7 +16,10 @@ function App() {
         onToggleViewOption={workspace.toggleViewOption}
       />
       <Workspace
+        theme={theme}
         equations={workspace.equations}
+        plotStates={workspace.plotStates}
+        isPlotting={workspace.isPlotting}
         lastAddedId={workspace.lastAddedId}
         intervalInputs={workspace.intervalInputs}
         intervalValidation={workspace.intervalValidation}
@@ -37,7 +40,7 @@ function App() {
         onUpdateSamplingPoints={workspace.updateSamplingPoints}
         onToggleAdaptiveSampling={workspace.toggleAdaptiveSampling}
         onResetWorkspace={workspace.resetWorkspace}
-        onGraphAction={workspace.triggerGraphPlaceholder}
+        onGraphAction={workspace.triggerGraph}
         onToggleExpand={workspace.toggleGraphExpanded}
       />
     </div>
