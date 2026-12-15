@@ -229,13 +229,126 @@ export function buildPlotlyTraces(
   return traces
 }
 
+export interface PinchViewportInput {
+  xRange: [number, number]
+  yRange: [number, number]
+  plotRect: {
+    left: number
+    top: number
+    width: number
+    height: number
+  }
+  prevDistance: number
+  nextDistance: number
+  prevMidX: number
+  prevMidY: number
+  nextMidX: number
+  nextMidY: number
+}
+
+export interface ViewportRanges {
+  xRange: [number, number]
+  yRange: [number, number]
+}
+
+const MIN_SPAN = 1e-9
+const MAX_SPAN = 1e9
+
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+function clampSpan(span: number): number {
+  if (!Number.isFinite(span)) return 20
+  return Math.min(MAX_SPAN, Math.max(MIN_SPAN, span))
+}
+
+/**
+ * Computes updated `[xRange, yRange]` for a two-finger pinch-zoom and midpoint
+ * pan gesture relative to the Plotly plot area.
+ *
+ * - Spreading fingers (`nextDistance > prevDistance`) scales span down (zooms in).
+ * - Pinching fingers (`nextDistance < prevDistance`) scales span up (zooms out).
+ * - Anchors the mathematical point under `(prevMidX, prevMidY)` to `(nextMidX, nextMidY)`.
+ */
+export function computePinchedViewportRange(
+  input: PinchViewportInput,
+): ViewportRanges {
+  const {
+    xRange,
+    yRange,
+    plotRect,
+    prevDistance,
+    nextDistance,
+    prevMidX,
+    prevMidY,
+    nextMidX,
+    nextMidY,
+  } = input
+
+  if (
+    !Number.isFinite(prevDistance) ||
+    !Number.isFinite(nextDistance) ||
+    prevDistance <= 0 ||
+    nextDistance <= 0 ||
+    plotRect.width <= 0 ||
+    plotRect.height <= 0
+  ) {
+    return { xRange, yRange }
+  }
+
+  const rawScale = prevDistance / nextDistance
+  const scale = Math.min(20, Math.max(0.05, rawScale))
+
+  const spanX = clampSpan(xRange[1] - xRange[0])
+  const spanY = clampSpan(yRange[1] - yRange[0])
+
+  const prevFx = clampUnit((prevMidX - plotRect.left) / plotRect.width)
+  const prevFy = clampUnit(1 - (prevMidY - plotRect.top) / plotRect.height)
+
+  const nextFx = clampUnit((nextMidX - plotRect.left) / plotRect.width)
+  const nextFy = clampUnit(1 - (nextMidY - plotRect.top) / plotRect.height)
+
+  const anchorX = xRange[0] + prevFx * spanX
+  const anchorY = yRange[0] + prevFy * spanY
+
+  const nextSpanX = clampSpan(spanX * scale)
+  const nextSpanY = clampSpan(spanY * scale)
+
+  const nextX0 = anchorX - nextFx * nextSpanX
+  const nextY0 = anchorY - nextFy * nextSpanY
+
+  if (
+    !Number.isFinite(nextX0) ||
+    !Number.isFinite(nextSpanX) ||
+    !Number.isFinite(nextY0) ||
+    !Number.isFinite(nextSpanY)
+  ) {
+    return { xRange, yRange }
+  }
+
+  return {
+    xRange: [nextX0, nextX0 + nextSpanX],
+    yRange: [nextY0, nextY0 + nextSpanY],
+  }
+}
+
 export function buildPlotlyLayout(options: {
   theme: Theme
   interval: GraphInterval
   yRange: [number, number]
   viewOptions: GraphViewOptions
+  compact?: boolean
+  uiRevision?: string
 }): Partial<Layout> {
-  const { theme, interval, yRange, viewOptions } = options
+  const {
+    theme,
+    interval,
+    yRange,
+    viewOptions,
+    compact = false,
+    uiRevision,
+  } = options
   const isDark = theme === 'dark'
 
   const surfaceBg = isDark ? '#151d1c' : '#ffffff'
@@ -248,25 +361,47 @@ export function buildPlotlyLayout(options: {
 
   return {
     autosize: true,
-    margin: { l: 48, r: 20, t: 18, b: 40 },
+    uirevision: uiRevision ?? `${interval.xMin}:${interval.xMax}`,
+    margin: compact
+      ? { l: 38, r: 12, t: 14, b: 36 }
+      : { l: 48, r: 20, t: 18, b: 40 },
     paper_bgcolor: surfaceBg,
     plot_bgcolor: surfaceBg,
     dragmode: 'pan',
     showlegend: true,
-    legend: {
-      orientation: 'h',
-      x: 0.01,
-      y: 0.99,
-      xanchor: 'left',
-      yanchor: 'top',
-      bgcolor: isDark ? 'rgba(21, 29, 28, 0.86)' : 'rgba(255, 255, 255, 0.88)',
-      bordercolor: isDark ? '#293431' : '#dde5e3',
-      borderwidth: 1,
-      font: {
-        size: 11,
-        color: textColor,
-      },
-    },
+    legend: compact
+      ? {
+          orientation: 'h',
+          x: 0,
+          y: 1.02,
+          xanchor: 'left',
+          yanchor: 'bottom',
+          bgcolor: isDark
+            ? 'rgba(21, 29, 28, 0.9)'
+            : 'rgba(255, 255, 255, 0.92)',
+          bordercolor: isDark ? '#293431' : '#dde5e3',
+          borderwidth: 1,
+          font: {
+            size: 10,
+            color: textColor,
+          },
+        }
+      : {
+          orientation: 'h',
+          x: 0.01,
+          y: 0.99,
+          xanchor: 'left',
+          yanchor: 'top',
+          bgcolor: isDark
+            ? 'rgba(21, 29, 28, 0.86)'
+            : 'rgba(255, 255, 255, 0.88)',
+          bordercolor: isDark ? '#293431' : '#dde5e3',
+          borderwidth: 1,
+          font: {
+            size: 11,
+            color: textColor,
+          },
+        },
     font: {
       family:
         'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
@@ -278,7 +413,7 @@ export function buildPlotlyLayout(options: {
       bordercolor: hoverBorder,
       font: {
         color: textColor,
-        size: 12,
+        size: compact ? 11 : 12,
       },
     },
     xaxis: {
@@ -290,12 +425,17 @@ export function buildPlotlyLayout(options: {
       zerolinecolor: zeroLineColor,
       zerolinewidth: 1.5,
       showticklabels: viewOptions.showTicks,
-      tickfont: { size: 11, color: tickColor },
+      nticks: compact ? 5 : undefined,
+      tickfont: { size: compact ? 10 : 11, color: tickColor },
       showline: true,
       linecolor: isDark ? '#293431' : '#dde5e3',
       mirror: true,
       title: viewOptions.showAxes
-        ? { text: 'x', font: { size: 12, color: tickColor }, standoff: 8 }
+        ? {
+            text: 'x',
+            font: { size: compact ? 11 : 12, color: tickColor },
+            standoff: compact ? 4 : 8,
+          }
         : undefined,
     },
     yaxis: {
@@ -307,12 +447,17 @@ export function buildPlotlyLayout(options: {
       zerolinecolor: zeroLineColor,
       zerolinewidth: 1.5,
       showticklabels: viewOptions.showTicks,
-      tickfont: { size: 11, color: tickColor },
+      nticks: compact ? 6 : undefined,
+      tickfont: { size: compact ? 10 : 11, color: tickColor },
       showline: true,
       linecolor: isDark ? '#293431' : '#dde5e3',
       mirror: true,
       title: viewOptions.showAxes
-        ? { text: 'y', font: { size: 12, color: tickColor }, standoff: 8 }
+        ? {
+            text: 'y',
+            font: { size: compact ? 11 : 12, color: tickColor },
+            standoff: compact ? 4 : 8,
+          }
         : undefined,
     },
   }

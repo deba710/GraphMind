@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fetchEquationGraph } from '../services/graphApi'
+import {
+  checkBackendHealth,
+  fetchEquationGraph,
+  GraphApiError,
+} from '../services/graphApi'
 import type {
+  BackendConnectionPhase,
   EquationPlotState,
   GraphInterval,
   SamplingConfig,
@@ -26,7 +31,10 @@ export function useGraphPlot({
     Record<string, EquationPlotState>
   >({})
   const [hasPlottedOnce, setHasPlottedOnce] = useState(false)
+  const [connectionPhase, setConnectionPhase] =
+    useState<BackendConnectionPhase>('idle')
 
+  const isBackendWarmRef = useRef(false)
   const abortControllerRef = useRef<AbortController | null>(null)
   const generationRef = useRef(0)
   const debounceTimerRef = useRef<number | null>(null)
@@ -35,6 +43,27 @@ export function useGraphPlot({
   useEffect(() => {
     latestParamsRef.current = { equations, interval, sampling }
   }, [equations, interval, sampling])
+
+  // Single non-blocking warm-up ping on mount to wake sleeping Render instances.
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return
+    }
+
+    const controller = new AbortController()
+    void checkBackendHealth(controller.signal).then((healthy) => {
+      if (healthy && !controller.signal.aborted) {
+        isBackendWarmRef.current = true
+      }
+    })
+
+    return () => {
+      controller.abort()
+    }
+  }, [])
 
   const cancelPendingRequests = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -63,11 +92,16 @@ export function useGraphPlot({
 
       if (validEquations.length === 0) {
         setRawPlotStates({})
+        setConnectionPhase('idle')
         return
       }
 
       const controller = new AbortController()
       abortControllerRef.current = controller
+
+      setConnectionPhase(
+        isBackendWarmRef.current ? 'processing' : 'connecting',
+      )
 
       setRawPlotStates((prev) => {
         const next: Record<string, EquationPlotState> = {}
@@ -77,6 +111,7 @@ export function useGraphPlot({
             status: 'loading',
             data: existing?.data ?? null,
             error: null,
+            retryable: false,
             plottedExpression: existing?.plottedExpression ?? null,
           }
         }
@@ -94,6 +129,17 @@ export function useGraphPlot({
               adaptive: targetSampling.adaptive,
             },
             controller.signal,
+            {
+              isBackendWarm: isBackendWarmRef.current,
+              onPhaseChange: (phase) => {
+                if (
+                  !controller.signal.aborted &&
+                  generation === generationRef.current
+                ) {
+                  setConnectionPhase(phase)
+                }
+              },
+            },
           )
           return { eq, data }
         }),
@@ -106,15 +152,21 @@ export function useGraphPlot({
         return
       }
 
+      let hasSuccess = false
+      let hasRetryableError = false
+      let hasPermanentError = false
+
       setRawPlotStates(() => {
         const next: Record<string, EquationPlotState> = {}
         results.forEach((result, index) => {
           const eq = validEquations[index]
           if (result.status === 'fulfilled') {
+            hasSuccess = true
             next[eq.id] = {
               status: 'success',
               data: result.value.data,
               error: null,
+              retryable: false,
               plottedExpression: eq.expression.trim(),
             }
           } else {
@@ -125,6 +177,13 @@ export function useGraphPlot({
             ) {
               return
             }
+            const retryable =
+              reason instanceof GraphApiError ? reason.retryable : false
+            if (retryable) {
+              hasRetryableError = true
+            } else {
+              hasPermanentError = true
+            }
             const message =
               reason instanceof Error
                 ? reason.message
@@ -133,12 +192,24 @@ export function useGraphPlot({
               status: 'error',
               data: null,
               error: message,
+              retryable,
               plottedExpression: null,
             }
           }
         })
         return next
       })
+
+      if (hasSuccess) {
+        isBackendWarmRef.current = true
+        setConnectionPhase('success')
+      } else if (hasRetryableError) {
+        setConnectionPhase('temporary_failure')
+      } else if (hasPermanentError) {
+        setConnectionPhase('error')
+      } else {
+        setConnectionPhase('idle')
+      }
     },
     [cancelPendingRequests],
   )
@@ -155,10 +226,10 @@ export function useGraphPlot({
     generationRef.current += 1
     cancelPendingRequests()
     setHasPlottedOnce(false)
+    setConnectionPhase('idle')
     setRawPlotStates({})
   }, [cancelPendingRequests])
 
-  // Derive visible/active plotStates without calling setState inside an effect.
   const plotStates = useMemo(() => {
     const validIds = new Set(
       equations
@@ -174,8 +245,6 @@ export function useGraphPlot({
     return filtered
   }, [equations, rawPlotStates])
 
-  // Once the user has plotted, keep the graph synced (debounced) when
-  // syntax-valid equations, interval bounds, or sampling settings change.
   const validSignature = equations
     .filter((eq) => eq.validation.status === 'valid')
     .map((eq) => `${eq.id}:${eq.expression.trim()}`)
@@ -222,6 +291,7 @@ export function useGraphPlot({
 
   return {
     plotStates,
+    connectionPhase,
     hasPlottedOnce,
     plotNow,
     resetPlots,

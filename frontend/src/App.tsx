@@ -19,7 +19,9 @@ function App() {
         theme={theme}
         equations={workspace.equations}
         plotStates={workspace.plotStates}
+        connectionPhase={workspace.connectionPhase}
         isPlotting={workspace.isPlotting}
+        hasRetryableError={workspace.hasRetryableError}
         lastAddedId={workspace.lastAddedId}
         intervalInputs={workspace.intervalInputs}
         intervalValidation={workspace.intervalValidation}
@@ -41,6 +43,7 @@ function App() {
         onToggleAdaptiveSampling={workspace.toggleAdaptiveSampling}
         onResetWorkspace={workspace.resetWorkspace}
         onGraphAction={workspace.triggerGraph}
+        onRetryPlot={workspace.retryPlot}
         onToggleExpand={workspace.toggleGraphExpanded}
       />
     </div>

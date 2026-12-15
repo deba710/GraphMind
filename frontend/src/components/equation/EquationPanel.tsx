@@ -1,4 +1,5 @@
-import { LineChart, Loader2, RotateCcw } from 'lucide-react'
+import { ChevronDown, LineChart, Loader2, RotateCcw } from 'lucide-react'
+import { useState } from 'react'
 import type {
   EquationPlotState,
   IntervalInputState,
@@ -54,8 +55,17 @@ export function EquationPanel({
   onResetWorkspace,
   onGraphAction,
 }: EquationPanelProps) {
+  const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false)
+
   const canSubmitGraph =
     intervalValidation.isValid && hasNonEmptyEquation && !hasInvalidEquation
+
+  const showOptionsOnMobile =
+    isMobileOptionsOpen || !intervalValidation.isValid
+
+  const intervalSummary = intervalValidation.isValid
+    ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}]`
+    : 'Invalid range'
 
   return (
     <div className="panel-content equation-panel">
@@ -87,40 +97,63 @@ export function EquationPanel({
         onSubmit={onGraphAction}
       />
 
-      <IntervalControls
-        inputs={intervalInputs}
-        validation={intervalValidation}
-        onChangeXMin={onUpdateXMin}
-        onChangeXMax={onUpdateXMax}
-      />
+      <button
+        type="button"
+        className={`mobile-options-toggle ${!intervalValidation.isValid ? 'mobile-options-toggle--invalid' : ''}`}
+        aria-expanded={showOptionsOnMobile}
+        onClick={() => setIsMobileOptionsOpen((prev) => !prev)}
+      >
+        <span className="mobile-options-summary">
+          <strong>Interval &amp; Sampling</strong>
+          <span>
+            {intervalSummary} · {sampling.points} pts
+            {sampling.adaptive ? ' · Adaptive' : ''}
+          </span>
+        </span>
+        <ChevronDown
+          size={16}
+          className={`mobile-chevron ${showOptionsOnMobile ? 'mobile-chevron--open' : ''}`}
+        />
+      </button>
 
-      <section className="control-section" aria-labelledby="sampling-heading">
-        <h2 id="sampling-heading">Sampling</h2>
-        <div className="sampling-row">
-          <label>
-            <span>Points</span>
-            <input
-              type="number"
-              value={sampling.points}
-              min={2}
-              max={10000}
-              step={50}
-              onChange={(event) =>
-                onUpdateSamplingPoints(Number(event.target.value))
-              }
-            />
-          </label>
-          <label className="toggle-row">
-            <span>Adaptive</span>
-            <input
-              type="checkbox"
-              checked={sampling.adaptive}
-              onChange={onToggleAdaptiveSampling}
-              aria-label="Adaptive sampling"
-            />
-          </label>
-        </div>
-      </section>
+      <div
+        className={`equation-controls-group ${showOptionsOnMobile ? '' : 'equation-controls-group--mobile-collapsed'}`}
+      >
+        <IntervalControls
+          inputs={intervalInputs}
+          validation={intervalValidation}
+          onChangeXMin={onUpdateXMin}
+          onChangeXMax={onUpdateXMax}
+        />
+
+        <section className="control-section" aria-labelledby="sampling-heading">
+          <h2 id="sampling-heading">Sampling</h2>
+          <div className="sampling-row">
+            <label>
+              <span>Points</span>
+              <input
+                type="number"
+                value={sampling.points}
+                min={2}
+                max={10000}
+                step={50}
+                onChange={(event) =>
+                  onUpdateSamplingPoints(Number(event.target.value))
+                }
+              />
+            </label>
+            <label className="toggle-row">
+              <span>Adaptive</span>
+              <input
+                type="checkbox"
+                checked={sampling.adaptive}
+                onChange={onToggleAdaptiveSampling}
+                aria-label="Adaptive sampling"
+              />
+            </label>
+          </div>
+        </section>
+      </div>
 
       <section className="control-section graph-action-section">
         <button

@@ -3,13 +3,15 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  RefreshCw,
   RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Theme } from '../../hooks/useTheme'
 import type {
+  BackendConnectionPhase,
   EquationPlotState,
   GraphInterval,
   GraphViewOptions,
@@ -33,7 +35,9 @@ interface GraphWorkspaceProps {
   theme: Theme
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
+  connectionPhase: BackendConnectionPhase
   isPlotting: boolean
+  hasRetryableError: boolean
   interval: GraphInterval
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
@@ -42,6 +46,7 @@ interface GraphWorkspaceProps {
   isExpanded: boolean
   statusMessage: string
   onToggleExpand: () => void
+  onRetry: () => void
 }
 
 function formatTick(value: number): string {
@@ -50,18 +55,34 @@ function formatTick(value: number): string {
 }
 
 function formatRangeValue(value: number): string {
-  if (Math.abs(value) >= 1000 || (Math.abs(value) > 0 && Math.abs(value) < 0.01)) {
+  if (
+    Math.abs(value) >= 1000 ||
+    (Math.abs(value) > 0 && Math.abs(value) < 0.01)
+  ) {
     return value.toExponential(2)
   }
   const rounded = Math.round(value * 100) / 100
   return Object.is(rounded, -0) ? '0' : String(rounded)
 }
 
+function getLoadingPillText(phase: BackendConnectionPhase): string {
+  switch (phase) {
+    case 'connecting':
+      return 'Connecting...'
+    case 'waking_up':
+      return 'Waking up engine...'
+    default:
+      return 'Calculating...'
+  }
+}
+
 export function GraphWorkspace({
   theme,
   equations,
   plotStates,
+  connectionPhase,
   isPlotting,
+  hasRetryableError,
   interval,
   sampling,
   viewOptions,
@@ -70,9 +91,29 @@ export function GraphWorkspace({
   isExpanded,
   statusMessage,
   onToggleExpand,
+  onRetry,
 }: GraphWorkspaceProps) {
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
+  const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
+  const [isCompactCanvas, setIsCompactCanvas] = useState(false)
+
+  useEffect(() => {
+    const element = plotGridRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+
+    const updateSize = () => {
+      const width = element.clientWidth
+      if (width > 0) {
+        setIsCompactCanvas(width < 520)
+      }
+    }
+
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   const handleViewportChange = useCallback((nextViewport: ViewportRange) => {
     setViewport(nextViewport)
@@ -132,8 +173,9 @@ export function GraphWorkspace({
         interval,
         yRange: defaultYRange,
         viewOptions,
+        compact: isCompactCanvas,
       }),
-    [theme, interval, defaultYRange, viewOptions],
+    [theme, interval, defaultYRange, viewOptions, isCompactCanvas],
   )
 
   const plotlyConfig = useMemo(() => buildPlotlyConfig(), [])
@@ -228,6 +270,7 @@ export function GraphWorkspace({
         )}
 
         <div
+          ref={plotGridRef}
           className={`plot-grid ${!hasActivePlot && !viewOptions.showGrid ? 'plot-grid--no-grid' : ''} ${hasActivePlot ? 'plot-grid--interactive' : ''}`}
           aria-label={
             hasActivePlot
@@ -256,16 +299,26 @@ export function GraphWorkspace({
           {isPlotting && (
             <div className="graph-loading-pill" role="status" aria-live="polite">
               <Loader2 size={14} className="spin-icon" />
-              <span>Evaluating...</span>
+              <span>{getLoadingPillText(connectionPhase)}</span>
             </div>
           )}
 
           {plotErrors.length > 0 && (
             <div className="graph-error-banner" role="alert">
-              <AlertCircle size={14} />
-              <span>
+              <AlertCircle size={14} className="error-banner-icon" />
+              <span className="error-banner-text">
                 Eq {plotErrors[0].index}: {plotErrors[0].error}
               </span>
+              {hasRetryableError && !isPlotting && (
+                <button
+                  type="button"
+                  className="graph-retry-button"
+                  onClick={onRetry}
+                >
+                  <RefreshCw size={12} />
+                  <span>Retry</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -329,7 +382,11 @@ export function GraphWorkspace({
               </div>
               <h3>
                 {isPlotting
-                  ? 'Computing graph coordinates'
+                  ? connectionPhase === 'waking_up'
+                    ? 'Waking up the mathematical engine'
+                    : connectionPhase === 'connecting'
+                      ? 'Connecting to GraphMind engine'
+                      : 'Calculating your graph'
                   : hasHiddenPlottedEquations
                     ? 'All plotted equations are hidden'
                     : hasExpression
@@ -338,7 +395,9 @@ export function GraphWorkspace({
               </h3>
               <p>
                 {isPlotting
-                  ? 'Fetching coordinates and discontinuity analysis from the mathematical engine.'
+                  ? connectionPhase === 'waking_up'
+                    ? 'Waking up the mathematical engine. This may take a little longer on the first visit.'
+                    : 'Fetching coordinates and discontinuity analysis from the mathematical engine.'
                   : hasHiddenPlottedEquations
                     ? 'Toggle equation visibility on the left panel to display a curve.'
                     : hasExpression

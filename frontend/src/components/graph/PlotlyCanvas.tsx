@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { computePinchedViewportRange } from '../../utils/plotlyTransform'
 
 export interface ViewportRange {
   xRange: [number, number]
@@ -34,6 +35,23 @@ interface PlotlyCanvasProps {
 
 type PlotlyInstance = typeof import('plotly.js-dist-min')
 
+interface PlotlySizedElement extends PlotlyHTMLElement {
+  _fullLayout?: {
+    _size?: {
+      l?: number
+      t?: number
+      w?: number
+      h?: number
+    }
+  }
+}
+
+interface PinchGestureState {
+  prevDistance: number
+  prevMidX: number
+  prevMidY: number
+}
+
 function unwrapPlotly(
   module: typeof import('plotly.js-dist-min'),
 ): PlotlyInstance {
@@ -41,6 +59,54 @@ function unwrapPlotly(
     return module
   }
   return (module as unknown as { default: PlotlyInstance }).default
+}
+
+function getTouchMetrics(touches: TouchList): {
+  distance: number
+  midX: number
+  midY: number
+} {
+  const first = touches[0]
+  const second = touches[1]
+  const dx = second.clientX - first.clientX
+  const dy = second.clientY - first.clientY
+  return {
+    distance: Math.hypot(dx, dy),
+    midX: (first.clientX + second.clientX) / 2,
+    midY: (first.clientY + second.clientY) / 2,
+  }
+}
+
+function getPlotRect(element: PlotlySizedElement): {
+  left: number
+  top: number
+  width: number
+  height: number
+} {
+  const rect = element.getBoundingClientRect()
+  const size = element._fullLayout?._size
+  if (
+    size &&
+    typeof size.l === 'number' &&
+    typeof size.t === 'number' &&
+    typeof size.w === 'number' &&
+    typeof size.h === 'number' &&
+    size.w > 0 &&
+    size.h > 0
+  ) {
+    return {
+      left: rect.left + size.l,
+      top: rect.top + size.t,
+      width: size.w,
+      height: size.h,
+    }
+  }
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  }
 }
 
 export const PlotlyCanvas = forwardRef<PlotlyCanvasHandle, PlotlyCanvasProps>(
@@ -149,7 +215,7 @@ export const PlotlyCanvas = forwardRef<PlotlyCanvasHandle, PlotlyCanvasProps>(
 
     useEffect(() => {
       const plotly = plotlyRef.current
-      const element = containerRef.current as PlotlyHTMLElement | null
+      const element = containerRef.current as PlotlySizedElement | null
       if (!plotlyReady || !plotly || !element) return
 
       if (traces.length === 0) {
@@ -158,6 +224,128 @@ export const PlotlyCanvas = forwardRef<PlotlyCanvasHandle, PlotlyCanvasProps>(
       }
 
       let cancelled = false
+      let resizeFrameId: number | null = null
+      let orientationTimeoutId: number | null = null
+      let pinchFrameId: number | null = null
+      let pinchState: PinchGestureState | null = null
+      let suppressSingleTouchUntilClear = false
+      let pendingPinchViewport: ViewportRange | null = null
+
+      const scheduleResize = () => {
+        if (resizeFrameId !== null) {
+          window.cancelAnimationFrame(resizeFrameId)
+        }
+        resizeFrameId = window.requestAnimationFrame(() => {
+          resizeFrameId = null
+          if (!cancelled) {
+            void plotly.Plots.resize(element)
+          }
+        })
+      }
+
+      const handleOrientationChange = () => {
+        scheduleResize()
+        if (orientationTimeoutId !== null) {
+          window.clearTimeout(orientationTimeoutId)
+        }
+        orientationTimeoutId = window.setTimeout(() => {
+          orientationTimeoutId = null
+          scheduleResize()
+        }, 160)
+      }
+
+      const flushPinchViewport = () => {
+        pinchFrameId = null
+        if (cancelled || !pendingPinchViewport) return
+        const target = pendingPinchViewport
+        pendingPinchViewport = null
+        onViewportChange?.(target)
+        void plotly.relayout(element, {
+          'xaxis.range': target.xRange,
+          'yaxis.range': target.yRange,
+        })
+      }
+
+      const handleTouchStart = (event: TouchEvent) => {
+        if (event.touches.length >= 2) {
+          event.preventDefault()
+          event.stopPropagation()
+          suppressSingleTouchUntilClear = true
+          const metrics = getTouchMetrics(event.touches)
+          pinchState = {
+            prevDistance: metrics.distance,
+            prevMidX: metrics.midX,
+            prevMidY: metrics.midY,
+          }
+        } else if (suppressSingleTouchUntilClear) {
+          event.stopPropagation()
+        }
+      }
+
+      const handleTouchMove = (event: TouchEvent) => {
+        if (event.touches.length >= 2) {
+          event.preventDefault()
+          event.stopPropagation()
+          suppressSingleTouchUntilClear = true
+
+          const metrics = getTouchMetrics(event.touches)
+          if (!pinchState) {
+            pinchState = {
+              prevDistance: metrics.distance,
+              prevMidX: metrics.midX,
+              prevMidY: metrics.midY,
+            }
+            return
+          }
+
+          if (metrics.distance > 0 && pinchState.prevDistance > 0) {
+            const nextViewport = computePinchedViewportRange({
+              xRange: activeViewportRef.current.xRange,
+              yRange: activeViewportRef.current.yRange,
+              plotRect: getPlotRect(element),
+              prevDistance: pinchState.prevDistance,
+              nextDistance: metrics.distance,
+              prevMidX: pinchState.prevMidX,
+              prevMidY: pinchState.prevMidY,
+              nextMidX: metrics.midX,
+              nextMidY: metrics.midY,
+            })
+
+            activeViewportRef.current = nextViewport
+            pendingPinchViewport = nextViewport
+            if (pinchFrameId === null) {
+              pinchFrameId = window.requestAnimationFrame(flushPinchViewport)
+            }
+          }
+
+          pinchState = {
+            prevDistance: metrics.distance,
+            prevMidX: metrics.midX,
+            prevMidY: metrics.midY,
+          }
+        } else if (suppressSingleTouchUntilClear) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }
+
+      const handleTouchEnd = (event: TouchEvent) => {
+        if (event.touches.length < 2) {
+          pinchState = null
+          if (pendingPinchViewport) {
+            if (pinchFrameId !== null) {
+              window.cancelAnimationFrame(pinchFrameId)
+            }
+            flushPinchViewport()
+          }
+        }
+        if (suppressSingleTouchUntilClear) {
+          event.stopPropagation()
+          if (event.touches.length === 0) {
+            suppressSingleTouchUntilClear = false
+          }
+        }
+      }
 
       const handleRelayout = (eventData: PlotRelayoutEvent) => {
         const record = eventData as Record<string, unknown>
@@ -203,14 +391,55 @@ export const PlotlyCanvas = forwardRef<PlotlyCanvasHandle, PlotlyCanvasProps>(
         element.on?.('plotly_relayout', handleRelayout)
       })
 
-      const resizeObserver = new ResizeObserver(() => {
-        void plotly.Plots.resize(element)
+      element.addEventListener('touchstart', handleTouchStart, {
+        capture: true,
+        passive: false,
       })
+      element.addEventListener('touchmove', handleTouchMove, {
+        capture: true,
+        passive: false,
+      })
+      element.addEventListener('touchend', handleTouchEnd, {
+        capture: true,
+        passive: false,
+      })
+      element.addEventListener('touchcancel', handleTouchEnd, {
+        capture: true,
+        passive: false,
+      })
+
+      const resizeObserver = new ResizeObserver(scheduleResize)
       resizeObserver.observe(element)
+
+      window.addEventListener('orientationchange', handleOrientationChange)
+      window.visualViewport?.addEventListener('resize', scheduleResize)
 
       return () => {
         cancelled = true
+        if (resizeFrameId !== null) {
+          window.cancelAnimationFrame(resizeFrameId)
+        }
+        if (orientationTimeoutId !== null) {
+          window.clearTimeout(orientationTimeoutId)
+        }
+        if (pinchFrameId !== null) {
+          window.cancelAnimationFrame(pinchFrameId)
+        }
         resizeObserver.disconnect()
+        window.removeEventListener('orientationchange', handleOrientationChange)
+        window.visualViewport?.removeEventListener('resize', scheduleResize)
+        element.removeEventListener('touchstart', handleTouchStart, {
+          capture: true,
+        })
+        element.removeEventListener('touchmove', handleTouchMove, {
+          capture: true,
+        })
+        element.removeEventListener('touchend', handleTouchEnd, {
+          capture: true,
+        })
+        element.removeEventListener('touchcancel', handleTouchEnd, {
+          capture: true,
+        })
         element.removeAllListeners?.('plotly_relayout')
       }
     }, [

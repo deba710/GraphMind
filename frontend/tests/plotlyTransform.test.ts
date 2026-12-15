@@ -6,9 +6,12 @@ import type {
   ValidatedEquation,
 } from '../src/types/workspace.ts'
 import {
+  buildPlotlyConfig,
+  buildPlotlyLayout,
   buildPlotlyTraces,
   buildSeriesWithDiscontinuities,
   computeInitialYRange,
+  computePinchedViewportRange,
 } from '../src/utils/plotlyTransform.ts'
 
 function makeResponse(
@@ -148,7 +151,7 @@ describe('buildPlotlyTraces', () => {
       },
       {
         id: 'eq-2',
-        expression: '1/x',
+        expression: 'sin(x) + x^2',
         color: '#2563eb',
         visible: false,
         validation: { status: 'valid', message: null },
@@ -164,9 +167,9 @@ describe('buildPlotlyTraces', () => {
       },
       'eq-2': {
         status: 'success',
-        data: makeResponse({ equation: '1/x' }),
+        data: makeResponse({ equation: 'sin(x) + x^2' }),
         error: null,
-        plottedExpression: '1/x',
+        plottedExpression: 'sin(x) + x^2',
       },
     }
 
@@ -175,5 +178,92 @@ describe('buildPlotlyTraces', () => {
     assert.equal(traces[0].name, 'y = x^2')
     assert.equal((traces[0] as { connectgaps?: boolean }).connectgaps, false)
     assert.equal((traces[0] as { line?: { color?: string } }).line?.color, '#087f83')
+
+    // Multiple visible curves preserve independent colors
+    const visibleAll = equations.map((eq) => ({ ...eq, visible: true }))
+    const multiTraces = buildPlotlyTraces(visibleAll, plotStates)
+    assert.equal(multiTraces.length, 2)
+    assert.equal((multiTraces[1] as { line?: { color?: string } }).line?.color, '#2563eb')
+  })
+})
+
+describe('computePinchedViewportRange', () => {
+  const plotRect = { left: 0, top: 0, width: 400, height: 300 }
+
+  it('zooms in when fingers spread apart (pinch-out) around the focal point', () => {
+    const result = computePinchedViewportRange({
+      xRange: [-10, 10],
+      yRange: [-10, 10],
+      plotRect,
+      prevDistance: 100,
+      nextDistance: 200,
+      prevMidX: 200,
+      prevMidY: 150,
+      nextMidX: 200,
+      nextMidY: 150,
+    })
+
+    assert.deepEqual(result.xRange, [-5, 5])
+    assert.deepEqual(result.yRange, [-5, 5])
+  })
+
+  it('zooms out when fingers pinch together (pinch-in) around an off-center point', () => {
+    const result = computePinchedViewportRange({
+      xRange: [-10, 10],
+      yRange: [-10, 10],
+      plotRect,
+      prevDistance: 200,
+      nextDistance: 100,
+      prevMidX: 300, // x = +5
+      prevMidY: 150, // y = 0
+      nextMidX: 300,
+      nextMidY: 150,
+    })
+
+    // Span doubles from 20 to 40 while keeping x = +5 at 75% across width
+    assert.deepEqual(result.xRange, [-25, 15])
+    assert.deepEqual(result.yRange, [-20, 20])
+  })
+
+  it('handles invalid zero distances safely without producing NaN', () => {
+    const result = computePinchedViewportRange({
+      xRange: [-10, 10],
+      yRange: [-10, 10],
+      plotRect,
+      prevDistance: 0,
+      nextDistance: 100,
+      prevMidX: 200,
+      prevMidY: 150,
+      nextMidX: 200,
+      nextMidY: 150,
+    })
+
+    assert.deepEqual(result.xRange, [-10, 10])
+    assert.deepEqual(result.yRange, [-10, 10])
+  })
+})
+
+describe('buildPlotlyLayout & buildPlotlyConfig', () => {
+  it('supports compact mobile layout, uirevision persistence, and Plotly interaction config', () => {
+    const compactLayout = buildPlotlyLayout({
+      theme: 'dark',
+      interval: { xMin: -5, xMax: 5 },
+      yRange: [-10, 10],
+      viewOptions: { showGrid: true, showAxes: true, showTicks: true },
+      compact: true,
+    })
+
+    assert.equal(compactLayout.dragmode, 'pan')
+    assert.equal(compactLayout.uirevision, '-5:5')
+    assert.deepEqual(compactLayout.margin, { l: 38, r: 12, t: 14, b: 36 })
+    assert.equal(compactLayout.xaxis?.nticks, 5)
+    assert.equal(compactLayout.yaxis?.nticks, 6)
+
+    const config = buildPlotlyConfig()
+    assert.equal(config.responsive, true)
+    assert.equal(config.scrollZoom, true)
+    assert.equal(config.displayModeBar, false)
+    assert.equal(config.displaylogo, false)
+    assert.equal(config.doubleClick, 'reset')
   })
 })

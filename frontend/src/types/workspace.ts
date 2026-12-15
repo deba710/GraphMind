@@ -20,10 +20,20 @@ export interface ValidatedEquation extends EquationItem {
 
 export type EquationPlotStatus = 'idle' | 'loading' | 'success' | 'error'
 
+export type BackendConnectionPhase =
+  | 'idle'
+  | 'connecting'
+  | 'waking_up'
+  | 'processing'
+  | 'success'
+  | 'temporary_failure'
+  | 'error'
+
 export interface EquationPlotState {
   status: EquationPlotStatus
   data: GraphResponsePayload | null
   error: string | null
+  retryable?: boolean
   plottedExpression: string | null
 }
 

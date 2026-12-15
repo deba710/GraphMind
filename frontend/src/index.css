@@ -56,6 +56,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--page);
   color: var(--text);
 }
@@ -71,11 +72,13 @@ button {
 
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
 }
 
 .app-header {
   height: 60px;
-  padding: 0 18px;
+  padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -221,6 +224,7 @@ input[type="checkbox"]:focus-visible {
 
 .workspace {
   height: calc(100vh - 60px);
+  height: calc(100dvh - 60px);
   display: grid;
   grid-template-columns: 304px minmax(420px, 1fr) 304px;
   overflow: hidden;
@@ -511,6 +515,55 @@ input[type="checkbox"]:focus-visible {
   color: var(--text);
 }
 
+.mobile-options-toggle {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mobile-options-toggle--invalid {
+  border-color: var(--danger);
+}
+
+.mobile-options-summary {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mobile-options-summary strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mobile-options-summary span {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+
+.mobile-chevron--open {
+  transform: rotate(180deg);
+}
+
 .control-section {
   border-top: 1px solid var(--border);
   padding-top: 15px;
@@ -738,6 +791,11 @@ input[type="checkbox"]:focus-visible {
   background-image: none;
 }
 
+.plot-grid--interactive,
+.plotly-mount {
+  touch-action: none;
+}
+
 .plot-surface-slot {
   position: absolute;
   inset: 0;
@@ -757,6 +815,7 @@ input[type="checkbox"]:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: calc(100% - 24px);
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -774,9 +833,10 @@ input[type="checkbox"]:focus-visible {
   z-index: 6;
   max-width: calc(100% - 24px);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-  padding: 6px 11px;
+  padding: 7px 11px;
   border: 1px solid var(--danger);
   border-radius: 7px;
   background: var(--surface);
@@ -784,6 +844,34 @@ input[type="checkbox"]:focus-visible {
   font-size: 11px;
   font-weight: 550;
   box-shadow: var(--shadow);
+}
+
+.error-banner-icon {
+  flex-shrink: 0;
+}
+
+.error-banner-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.35;
+}
+
+.graph-retry-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--danger);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.graph-retry-button:hover {
+  background: rgba(180, 35, 24, 0.08);
 }
 
 .spin-icon {
@@ -974,6 +1062,28 @@ input[type="checkbox"]:focus-visible {
   padding-bottom: 14px;
 }
 
+.analysis-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-analysis-toggle {
+  display: none;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted-strong);
+}
+
+.analysis-sections-grid {
+  display: block;
+}
+
 .analysis-state {
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -1036,7 +1146,7 @@ input[type="checkbox"]:focus-visible {
 
 @media (max-width: 1120px) {
   .workspace {
-    grid-template-columns: 248px minmax(380px, 1fr) 264px;
+    grid-template-columns: 248px minmax(360px, 1fr) 264px;
   }
 
   .panel-content {
@@ -1044,17 +1154,22 @@ input[type="checkbox"]:focus-visible {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .workspace {
     height: auto;
     min-height: calc(100vh - 60px);
-    grid-template-columns: 240px minmax(0, 1fr);
-    grid-template-rows: minmax(520px, calc(100vh - 60px)) auto;
+    min-height: calc(100dvh - 60px);
+    grid-template-columns: 264px minmax(0, 1fr);
+    grid-template-rows: minmax(500px, calc(100dvh - 60px)) auto;
     overflow: visible;
   }
 
   .workspace--expanded {
     grid-template-columns: 0 minmax(0, 1fr);
+  }
+
+  .panel-content {
+    padding: 14px;
   }
 
   .right-panel {
@@ -1065,19 +1180,19 @@ input[type="checkbox"]:focus-visible {
 
   .analysis-panel {
     height: auto;
+  }
+
+  .analysis-sections-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 14px;
-  }
-
-  .analysis-panel .panel-heading {
-    grid-column: 1 / -1;
   }
 }
 
 @media (max-width: 680px) {
   .app-header {
     height: 56px;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   }
 
   .brand-subtitle {
@@ -1086,13 +1201,14 @@ input[type="checkbox"]:focus-visible {
 
   .workspace {
     min-height: calc(100vh - 56px);
+    min-height: calc(100dvh - 56px);
     grid-template-columns: 1fr;
-    grid-template-rows: auto 480px auto;
+    grid-template-rows: auto clamp(340px, 52dvh, 460px) auto;
   }
 
   .workspace--expanded {
     grid-template-columns: 1fr;
-    grid-template-rows: 0 540px 0;
+    grid-template-rows: 0 minmax(420px, calc(100dvh - 56px)) 0;
   }
 
   .left-panel,
@@ -1110,20 +1226,161 @@ input[type="checkbox"]:focus-visible {
 
   .panel-content {
     height: auto;
+    padding: 14px max(14px, env(safe-area-inset-right)) 14px max(14px, env(safe-area-inset-left));
   }
 
-  .analysis-panel {
-    grid-template-columns: 1fr;
+  .right-panel .panel-content {
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+
+  .equation-editor {
+    margin-bottom: 10px;
+  }
+
+  .equation-row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .equation-index {
+    width: 36px;
+    height: 36px;
+    font-size: 12px;
+  }
+
+  .equation-input-wrap {
+    height: 46px;
+  }
+
+  .equation-input,
+  .interval-grid input,
+  .sampling-row input[type="number"] {
+    font-size: 16px;
+  }
+
+  .equation-remove {
+    width: 38px;
+    height: 38px;
+  }
+
+  .equation-editor-footer {
+    margin-left: 44px;
+  }
+
+  .add-equation,
+  .syntax-guide-toggle {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  .icon-button,
+  .theme-toggle {
+    min-height: 38px;
+  }
+
+  .icon-button {
+    width: 38px;
+    height: 38px;
+  }
+
+  .compact-button {
+    width: 36px;
+    height: 36px;
+  }
+
+  .mobile-options-toggle {
+    display: flex;
+    min-height: 44px;
+  }
+
+  .equation-controls-group--mobile-collapsed {
+    display: none;
+  }
+
+  .graph-action-section {
+    border-top: 0;
+    margin-top: 10px;
+    padding-top: 2px;
+  }
+
+  .graph-action-button {
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .graph-action-hint {
+    display: none;
+  }
+
+  .graph-toolbar {
+    padding: 0 12px;
   }
 
   .graph-stage {
-    padding: 14px 14px 20px 30px;
+    padding: 12px 12px 18px 26px;
+  }
+
+  .graph-stage--plotted {
+    padding: 8px;
+  }
+
+  .graph-status {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .mobile-analysis-toggle {
+    display: inline-flex;
+  }
+
+  .analysis-sections-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .analysis-sections-grid--mobile-collapsed {
+    display: none;
+  }
+
+  .graph-retry-button {
+    min-height: 32px;
+    padding: 5px 10px;
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 430px) {
+  .equation-error,
+  .syntax-guide,
+  .equation-editor-footer {
+    margin-left: 0;
+  }
+
   .interval-grid,
   .sampling-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 360px) {
+  .theme-toggle span {
+    display: none;
+  }
+
+  .theme-toggle {
+    width: 38px;
+    padding: 0;
+  }
+
+  .graph-toolbar-actions {
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

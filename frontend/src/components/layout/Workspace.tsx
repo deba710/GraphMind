@@ -1,5 +1,6 @@
 import type { Theme } from '../../hooks/useTheme'
 import type {
+  BackendConnectionPhase,
   EquationPlotState,
   GraphInterval,
   GraphViewOptions,
@@ -16,7 +17,9 @@ interface WorkspaceProps {
   theme: Theme
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
+  connectionPhase: BackendConnectionPhase
   isPlotting: boolean
+  hasRetryableError: boolean
   lastAddedId: string | null
   intervalInputs: IntervalInputState
   intervalValidation: IntervalValidationResult
@@ -38,6 +41,7 @@ interface WorkspaceProps {
   onToggleAdaptiveSampling: () => void
   onResetWorkspace: () => void
   onGraphAction: () => void
+  onRetryPlot: () => void
   onToggleExpand: () => void
 }
 
@@ -45,7 +49,9 @@ export function Workspace({
   theme,
   equations,
   plotStates,
+  connectionPhase,
   isPlotting,
+  hasRetryableError,
   lastAddedId,
   intervalInputs,
   intervalValidation,
@@ -67,6 +73,7 @@ export function Workspace({
   onToggleAdaptiveSampling,
   onResetWorkspace,
   onGraphAction,
+  onRetryPlot,
   onToggleExpand,
 }: WorkspaceProps) {
   return (
@@ -103,7 +110,9 @@ export function Workspace({
           theme={theme}
           equations={equations}
           plotStates={plotStates}
+          connectionPhase={connectionPhase}
           isPlotting={isPlotting}
+          hasRetryableError={hasRetryableError}
           interval={displayInterval}
           sampling={sampling}
           viewOptions={viewOptions}
@@ -112,6 +121,7 @@ export function Workspace({
           isExpanded={isGraphExpanded}
           statusMessage={statusMessage}
           onToggleExpand={onToggleExpand}
+          onRetry={onRetryPlot}
         />
       </section>
 

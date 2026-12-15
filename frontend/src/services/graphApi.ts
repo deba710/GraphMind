@@ -3,15 +3,23 @@ import type {
   GraphResponsePayload,
 } from './graphTypes'
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+const DEFAULT_REQUEST_TIMEOUT_MS = 55_000
+const DEFAULT_HEALTH_TIMEOUT_MS = 45_000
+const DEFAULT_WAKE_UP_NOTICE_MS = 3_500
+const DEFAULT_RETRY_DELAY_MS = 1_500
+const DEFAULT_MAX_RETRIES = 1
+
+export type GraphRequestPhase = 'connecting' | 'waking_up' | 'processing'
 
 export class GraphApiError extends Error {
   readonly status: number
+  readonly retryable: boolean
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryable = false) {
     super(message)
     this.name = 'GraphApiError'
     this.status = status
+    this.retryable = retryable
   }
 }
 
@@ -19,6 +27,11 @@ export interface GraphApiRequestOptions {
   baseUrl?: string
   isDev?: boolean
   timeoutMs?: number
+  wakeUpNoticeMs?: number
+  retryDelayMs?: number
+  maxRetries?: number
+  isBackendWarm?: boolean
+  onPhaseChange?: (phase: GraphRequestPhase) => void
   fetchFn?: typeof fetch
 }
 
@@ -35,7 +48,7 @@ function readViteEnvironment(): { baseUrl?: string; isDev: boolean } {
 
 /**
  * Resolves the backend base URL safely:
- * - If VITE_API_BASE_URL is provided, trims whitespace and trailing slashes and validates format.
+ * - If VITE_API_BASE_URL is provided, trims whitespace and trailing slashes and validates absolute http(s) URL.
  * - In local Vite development (`isDev === true`), falls back to '' so requests use the `/api` dev proxy.
  * - In production (`isDev === false`), throws a configuration error rather than silently targeting the frontend origin.
  */
@@ -60,6 +73,7 @@ export function resolveApiBaseUrl(
     throw new GraphApiError(
       'Backend API URL is not configured for production. Set VITE_API_BASE_URL to your deployed backend URL.',
       0,
+      false,
     )
   }
 
@@ -68,6 +82,7 @@ export function resolveApiBaseUrl(
     throw new GraphApiError(
       'Invalid VITE_API_BASE_URL configuration. Expected an absolute http:// or https:// URL.',
       0,
+      false,
     )
   }
 
@@ -78,6 +93,7 @@ export function resolveApiBaseUrl(
     throw new GraphApiError(
       'Invalid VITE_API_BASE_URL configuration. Expected an absolute http:// or https:// URL.',
       0,
+      false,
     )
   }
 
@@ -85,6 +101,7 @@ export function resolveApiBaseUrl(
     throw new GraphApiError(
       'Invalid VITE_API_BASE_URL configuration. Only http:// and https:// URLs are supported.',
       0,
+      false,
     )
   }
 
@@ -110,7 +127,13 @@ function formatValidationDetailArray(detail: unknown[]): string | null {
   return messages.length > 0 ? messages.join('; ') : null
 }
 
-async function extractErrorDetail(response: Response): Promise<string> {
+function isTransientStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504
+}
+
+async function extractErrorDetail(
+  response: Response,
+): Promise<{ message: string; retryable: boolean }> {
   const contentType = response.headers.get('content-type') ?? ''
   const isJson = contentType.toLowerCase().includes('json')
 
@@ -119,12 +142,18 @@ async function extractErrorDetail(response: Response): Promise<string> {
       const body: unknown = await response.json()
       if (body !== null && typeof body === 'object' && 'detail' in body) {
         if (typeof body.detail === 'string' && body.detail.trim().length > 0) {
-          return body.detail.trim()
+          return {
+            message: body.detail.trim(),
+            retryable: response.status >= 500,
+          }
         }
         if (Array.isArray(body.detail)) {
           const formatted = formatValidationDetailArray(body.detail)
           if (formatted) {
-            return formatted
+            return {
+              message: formatted,
+              retryable: false,
+            }
           }
         }
       }
@@ -134,37 +163,70 @@ async function extractErrorDetail(response: Response): Promise<string> {
   }
 
   if (response.status === 404) {
-    return 'Graph API endpoint was not found (HTTP 404). Verify that VITE_API_BASE_URL points to the GraphMind backend.'
+    return {
+      message:
+        'Graph API endpoint was not found (HTTP 404). Verify that VITE_API_BASE_URL points to the GraphMind backend.',
+      retryable: false,
+    }
   }
 
-  if (
-    response.status === 502 ||
-    response.status === 503 ||
-    response.status === 504
-  ) {
-    return `The GraphMind backend is temporarily unavailable or waking up (HTTP ${response.status}). Please try again shortly.`
+  if (isTransientStatus(response.status)) {
+    return {
+      message:
+        'The mathematical engine is taking longer than expected. Please try again.',
+      retryable: true,
+    }
   }
 
-  return `Unexpected server response (HTTP ${response.status}).`
+  return {
+    message: `Unexpected server response (HTTP ${response.status}).`,
+    retryable: response.status >= 500,
+  }
 }
 
 function createAbortError(): DOMException {
   return new DOMException('Aborted', 'AbortError')
 }
 
-export async function fetchEquationGraph(
-  payload: GraphRequestPayload,
-  signal?: AbortSignal,
-  options?: GraphApiRequestOptions,
-): Promise<GraphResponsePayload> {
-  if (signal?.aborted) {
-    throw createAbortError()
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve()
   }
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError())
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(createAbortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
-  const baseUrl = resolveApiBaseUrl(options?.baseUrl, options?.isDev)
-  const endpoint = `${baseUrl}/api/v1/graph`
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
-  const fetchImpl = options?.fetchFn ?? fetch
+async function performSingleGraphRequest(
+  endpoint: string,
+  payload: GraphRequestPayload,
+  signal: AbortSignal | undefined,
+  options: {
+    timeoutMs: number
+    wakeUpNoticeMs: number
+    isBackendWarm: boolean
+    onPhaseChange?: (phase: GraphRequestPhase) => void
+    fetchImpl: typeof fetch
+  },
+): Promise<GraphResponsePayload> {
+  const {
+    timeoutMs,
+    wakeUpNoticeMs,
+    isBackendWarm,
+    onPhaseChange,
+    fetchImpl,
+  } = options
 
   const requestController = new AbortController()
   let abortedByCaller = false
@@ -176,6 +238,17 @@ export async function fetchEquationGraph(
   }
 
   signal?.addEventListener('abort', handleCallerAbort, { once: true })
+
+  onPhaseChange?.(isBackendWarm ? 'processing' : 'connecting')
+
+  const wakeUpTimerId =
+    !isBackendWarm && wakeUpNoticeMs > 0
+      ? setTimeout(() => {
+          if (!abortedByCaller && !timedOut) {
+            onPhaseChange?.('waking_up')
+          }
+        }, wakeUpNoticeMs)
+      : null
 
   const timeoutId =
     timeoutMs > 0
@@ -201,8 +274,9 @@ export async function fetchEquationGraph(
     }
     if (timedOut) {
       throw new GraphApiError(
-        'The GraphMind backend took too long to respond. If the server is waking up, please try again shortly.',
+        'The mathematical engine is taking longer than expected. Please try again.',
         504,
+        true,
       )
     }
     if (error instanceof GraphApiError) {
@@ -212,13 +286,18 @@ export async function fetchEquationGraph(
       throw new GraphApiError(
         'No internet connection detected. Check your network and try again.',
         0,
+        true,
       )
     }
     throw new GraphApiError(
       'Unable to reach the GraphMind backend. It may be waking up, temporarily unavailable, or blocked by connection/CORS settings.',
       0,
+      true,
     )
   } finally {
+    if (wakeUpTimerId !== null) {
+      clearTimeout(wakeUpTimerId)
+    }
     if (timeoutId !== null) {
       clearTimeout(timeoutId)
     }
@@ -227,7 +306,7 @@ export async function fetchEquationGraph(
 
   if (!response.ok) {
     const detail = await extractErrorDetail(response)
-    throw new GraphApiError(detail, response.status)
+    throw new GraphApiError(detail.message, response.status, detail.retryable)
   }
 
   const contentType = response.headers.get('content-type') ?? ''
@@ -235,6 +314,7 @@ export async function fetchEquationGraph(
     throw new GraphApiError(
       'Received a non-JSON response from the API endpoint. Verify that VITE_API_BASE_URL points to the GraphMind backend.',
       502,
+      false,
     )
   }
 
@@ -245,6 +325,7 @@ export async function fetchEquationGraph(
     throw new GraphApiError(
       'Received an invalid non-JSON response from the API endpoint.',
       502,
+      false,
     )
   }
 
@@ -254,8 +335,143 @@ export async function fetchEquationGraph(
     !('coordinates' in data) ||
     !Array.isArray(data.coordinates)
   ) {
-    throw new GraphApiError('Malformed response from graph API.', 502)
+    throw new GraphApiError('Malformed response from graph API.', 502, false)
   }
 
   return data as GraphResponsePayload
+}
+
+function shouldRetryAttempt(error: unknown): boolean {
+  if (!(error instanceof GraphApiError)) {
+    return false
+  }
+  if (!error.retryable) {
+    return false
+  }
+  // Never auto-retry after a full 55s timeout or offline state; let user trigger manual Retry.
+  if (error.status === 504 && error.message.includes('taking longer')) {
+    return false
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false
+  }
+  // Retry transient network errors (status 0) or transient gateway errors (502/503/504).
+  return error.status === 0 || isTransientStatus(error.status)
+}
+
+export async function fetchEquationGraph(
+  payload: GraphRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<GraphResponsePayload> {
+  if (signal?.aborted) {
+    throw createAbortError()
+  }
+
+  const baseUrl = resolveApiBaseUrl(options?.baseUrl, options?.isDev)
+  const endpoint = `${baseUrl}/api/v1/graph`
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const wakeUpNoticeMs = options?.wakeUpNoticeMs ?? DEFAULT_WAKE_UP_NOTICE_MS
+  const retryDelayMs = options?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
+  const maxRetries = Math.min(1, Math.max(0, options?.maxRetries ?? DEFAULT_MAX_RETRIES))
+  const fetchImpl = options?.fetchFn ?? fetch
+
+  let attempt = 0
+  while (true) {
+    try {
+      return await performSingleGraphRequest(endpoint, payload, signal, {
+        timeoutMs,
+        wakeUpNoticeMs,
+        isBackendWarm: Boolean(options?.isBackendWarm),
+        onPhaseChange: options?.onPhaseChange,
+        fetchImpl,
+      })
+    } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError') ||
+        signal?.aborted
+      ) {
+        throw createAbortError()
+      }
+
+      if (attempt < maxRetries && shouldRetryAttempt(error)) {
+        attempt += 1
+        options?.onPhaseChange?.('waking_up')
+        await sleepWithAbort(retryDelayMs, signal)
+        continue
+      }
+
+      if (
+        error instanceof GraphApiError &&
+        error.status === 0 &&
+        error.retryable &&
+        attempt > 0
+      ) {
+        throw new GraphApiError(
+          'The mathematical engine is taking longer than expected. Please try again.',
+          0,
+          true,
+        )
+      }
+
+      throw error
+    }
+  }
+}
+
+/**
+ * Lightweight, non-blocking backend warm-up check against `GET /health`.
+ * Never throws or triggers UI errors if unavailable.
+ */
+export async function checkBackendHealth(
+  signal?: AbortSignal,
+  options?: Pick<
+    GraphApiRequestOptions,
+    'baseUrl' | 'isDev' | 'timeoutMs' | 'fetchFn'
+  >,
+): Promise<boolean> {
+  if (signal?.aborted) {
+    return false
+  }
+
+  let baseUrl: string
+  try {
+    baseUrl = resolveApiBaseUrl(options?.baseUrl, options?.isDev)
+  } catch {
+    return false
+  }
+
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS
+  const fetchImpl = options?.fetchFn ?? fetch
+  const controller = new AbortController()
+
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+
+  const timer =
+    timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
+
+  try {
+    const response = await fetchImpl(`${baseUrl}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      return false
+    }
+    const body: unknown = await response.json()
+    return (
+      body !== null &&
+      typeof body === 'object' &&
+      'status' in body &&
+      body.status === 'ok'
+    )
+  } catch {
+    return false
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer)
+    }
+    signal?.removeEventListener('abort', onAbort)
+  }
 }

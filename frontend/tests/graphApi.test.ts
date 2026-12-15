@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  checkBackendHealth,
   fetchEquationGraph,
   GraphApiError,
   resolveApiBaseUrl,
+  type GraphRequestPhase,
 } from '../src/services/graphApi.ts'
 import type { GraphRequestPayload } from '../src/services/graphTypes.ts'
 
@@ -13,6 +15,22 @@ const SAMPLE_PAYLOAD: GraphRequestPayload = {
   x_max: 10,
   samples: 500,
   adaptive: false,
+}
+
+function makeOkGraphResponse(equation = 'x^2'): Response {
+  return new Response(
+    JSON.stringify({
+      success: true,
+      equation,
+      adaptive: false,
+      total_points: 1,
+      coordinates: [{ x: 0, y: 0 }],
+      interval: { x_min: -10, x_max: 10 },
+      domain: { status: 'success', equation, domain: null, boundaries: [] },
+      discontinuities: [],
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  )
 }
 
 describe('resolveApiBaseUrl', () => {
@@ -33,24 +51,14 @@ describe('resolveApiBaseUrl', () => {
   })
 
   it('throws a configuration error in production when VITE_API_BASE_URL is missing or empty', () => {
-    assert.throws(
-      () => resolveApiBaseUrl(undefined, false),
-      (error: unknown) =>
-        error instanceof GraphApiError &&
-        error.message.includes('VITE_API_BASE_URL'),
-    )
-    assert.throws(
-      () => resolveApiBaseUrl('', false),
-      (error: unknown) =>
-        error instanceof GraphApiError &&
-        error.message.includes('VITE_API_BASE_URL'),
-    )
-    assert.throws(
-      () => resolveApiBaseUrl('   ', false),
-      (error: unknown) =>
-        error instanceof GraphApiError &&
-        error.message.includes('VITE_API_BASE_URL'),
-    )
+    for (const value of [undefined, '', '   ']) {
+      assert.throws(
+        () => resolveApiBaseUrl(value, false),
+        (error: unknown) =>
+          error instanceof GraphApiError &&
+          error.message.includes('VITE_API_BASE_URL'),
+      )
+    }
   })
 
   it('rejects root-relative URLs in production', () => {
@@ -65,22 +73,14 @@ describe('resolveApiBaseUrl', () => {
   })
 
   it('rejects malformed URLs and unsupported protocols', () => {
-    assert.throws(
-      () => resolveApiBaseUrl('not-a-valid-url', false),
-      GraphApiError,
-    )
-    assert.throws(
-      () => resolveApiBaseUrl('https://', false),
-      GraphApiError,
-    )
-    assert.throws(
-      () => resolveApiBaseUrl('ftp://graphmind.example.com', false),
-      GraphApiError,
-    )
-    assert.throws(
-      () => resolveApiBaseUrl('ws://graphmind.example.com', false),
-      GraphApiError,
-    )
+    for (const invalid of [
+      'not-a-valid-url',
+      'https://',
+      'ftp://graphmind.example.com',
+      'ws://graphmind.example.com',
+    ]) {
+      assert.throws(() => resolveApiBaseUrl(invalid, false), GraphApiError)
+    }
   })
 })
 
@@ -89,19 +89,7 @@ describe('fetchEquationGraph', () => {
     const requestedUrls: string[] = []
     const mockFetch: typeof fetch = async (input) => {
       requestedUrls.push(String(input))
-      return new Response(
-        JSON.stringify({
-          success: true,
-          equation: 'x^2',
-          adaptive: false,
-          total_points: 1,
-          coordinates: [{ x: 0, y: 0 }],
-          interval: { x_min: -10, x_max: 10 },
-          domain: { status: 'success', equation: 'x^2', domain: null, boundaries: [] },
-          discontinuities: [],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      )
+      return makeOkGraphResponse()
     }
 
     await fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
@@ -121,31 +109,112 @@ describe('fetchEquationGraph', () => {
     ])
   })
 
-  it('extracts FastAPI 400 and Pydantic 422 JSON validation errors', async () => {
+  it('transitions from connecting to waking_up on a slow initial response', async () => {
+    const phases: GraphRequestPhase[] = []
+    const result = await fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      isBackendWarm: false,
+      wakeUpNoticeMs: 10,
+      timeoutMs: 1000,
+      onPhaseChange: (phase) => phases.push(phase),
+      fetchFn: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 35))
+        return makeOkGraphResponse()
+      },
+    })
+
+    assert.equal(result.success, true)
+    assert.deepEqual(phases, ['connecting', 'waking_up'])
+  })
+
+  it('retries once on transient network failure or 503 and succeeds on recovery', async () => {
+    let calls = 0
+    const phases: GraphRequestPhase[] = []
+
+    const data = await fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      retryDelayMs: 5,
+      maxRetries: 1,
+      onPhaseChange: (phase) => phases.push(phase),
+      fetchFn: async () => {
+        calls += 1
+        if (calls === 1) {
+          throw new TypeError('Failed to fetch')
+        }
+        return makeOkGraphResponse()
+      },
+    })
+
+    assert.equal(calls, 2)
+    assert.equal(data.success, true)
+    assert.ok(phases.includes('waking_up'))
+  })
+
+  it('caps retries at 1 and surfaces a temporary failure message when retries fail', async () => {
+    let calls = 0
     await assert.rejects(
       () =>
         fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
           baseUrl: 'https://api.example.com',
           isDev: false,
-          fetchFn: async () =>
-            new Response(JSON.stringify({ detail: 'Invalid equation syntax' }), {
-              status: 400,
-              headers: { 'Content-Type': 'application/json' },
-            }),
+          retryDelayMs: 5,
+          maxRetries: 1,
+          fetchFn: async () => {
+            calls += 1
+            return new Response('Service Unavailable', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain' },
+            })
+          },
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.message.includes('taking longer than expected'),
+    )
+    assert.equal(calls, 2)
+  })
+
+  it('does not retry 400, 422, or 500 server responses', async () => {
+    let calls400 = 0
+    await assert.rejects(
+      () =>
+        fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+          baseUrl: 'https://api.example.com',
+          isDev: false,
+          retryDelayMs: 5,
+          fetchFn: async () => {
+            calls400 += 1
+            return new Response(
+              JSON.stringify({ detail: 'Invalid equation syntax' }),
+              {
+                status: 400,
+                headers: { 'Content-Type': 'application/json' },
+              },
+            )
+          },
         }),
       (err: unknown) =>
         err instanceof GraphApiError &&
         err.status === 400 &&
+        err.retryable === false &&
         err.message === 'Invalid equation syntax',
     )
+    assert.equal(calls400, 1)
 
+    let calls422 = 0
     await assert.rejects(
       () =>
         fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
           baseUrl: 'https://api.example.com',
           isDev: false,
-          fetchFn: async () =>
-            new Response(
+          retryDelayMs: 5,
+          fetchFn: async () => {
+            calls422 += 1
+            return new Response(
               JSON.stringify({
                 detail: [{ msg: 'x_min must be smaller than x_max' }],
               }),
@@ -153,32 +222,67 @@ describe('fetchEquationGraph', () => {
                 status: 422,
                 headers: { 'Content-Type': 'application/json' },
               },
-            ),
+            )
+          },
         }),
       (err: unknown) =>
         err instanceof GraphApiError &&
         err.status === 422 &&
+        err.retryable === false &&
         err.message.includes('x_min must be smaller than x_max'),
     )
-  })
+    assert.equal(calls422, 1)
 
-  it('handles non-JSON HTML 404, 200 HTML, and 503 cold-start/unavailable responses', async () => {
+    let calls500 = 0
     await assert.rejects(
       () =>
         fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
           baseUrl: 'https://api.example.com',
           isDev: false,
-          fetchFn: async () =>
-            new Response('<html><body>404 Not Found</body></html>', {
+          retryDelayMs: 5,
+          fetchFn: async () => {
+            calls500 += 1
+            return new Response(
+              JSON.stringify({
+                detail: 'Internal server error while processing graph request',
+              }),
+              {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              },
+            )
+          },
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 500 &&
+        err.retryable === true,
+    )
+    assert.equal(calls500, 1)
+  })
+
+  it('handles non-JSON HTML 404 and 200 HTML responses without retrying', async () => {
+    let calls404 = 0
+    await assert.rejects(
+      () =>
+        fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+          baseUrl: 'https://api.example.com',
+          isDev: false,
+          fetchFn: async () => {
+            calls404 += 1
+            return new Response('<html><body>404 Not Found</body></html>', {
               status: 404,
               headers: { 'Content-Type': 'text/html' },
-            }),
+            })
+          },
         }),
       (err: unknown) =>
         err instanceof GraphApiError &&
         err.status === 404 &&
+        err.retryable === false &&
         err.message.includes('VITE_API_BASE_URL'),
     )
+    assert.equal(calls404, 1)
 
     await assert.rejects(
       () =>
@@ -196,55 +300,25 @@ describe('fetchEquationGraph', () => {
         err.status === 502 &&
         err.message.includes('non-JSON'),
     )
-
-    await assert.rejects(
-      () =>
-        fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
-          baseUrl: 'https://api.example.com',
-          isDev: false,
-          fetchFn: async () =>
-            new Response('Service Unavailable', {
-              status: 503,
-              headers: { 'Content-Type': 'text/plain' },
-            }),
-        }),
-      (err: unknown) =>
-        err instanceof GraphApiError &&
-        err.status === 503 &&
-        err.message.includes('waking up'),
-    )
   })
 
-  it('handles network failures without falsely claiming every failure is CORS', async () => {
-    await assert.rejects(
-      () =>
-        fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
-          baseUrl: 'https://api.example.com',
-          isDev: false,
-          fetchFn: async () => {
-            throw new TypeError('Failed to fetch')
-          },
-        }),
-      (err: unknown) =>
-        err instanceof GraphApiError &&
-        err.message.includes('Unable to reach') &&
-        err.message.includes('waking up'),
-    )
-  })
-
-  it('preserves caller AbortError and translates request timeouts cleanly', async () => {
+  it('preserves caller AbortError without retrying and translates timeouts cleanly', async () => {
     const controller = new AbortController()
-    const abortingFetch: typeof fetch = (_input, init) =>
-      new Promise((_resolve, reject) => {
+    let abortCalls = 0
+    const abortingFetch: typeof fetch = (_input, init) => {
+      abortCalls += 1
+      return new Promise((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => {
           reject(new DOMException('Aborted', 'AbortError'))
         })
       })
+    }
 
     const promise = fetchEquationGraph(SAMPLE_PAYLOAD, controller.signal, {
       baseUrl: 'https://api.example.com',
       isDev: false,
       timeoutMs: 5000,
+      retryDelayMs: 10,
       fetchFn: abortingFetch,
     })
     controller.abort()
@@ -254,19 +328,91 @@ describe('fetchEquationGraph', () => {
       (err: unknown) =>
         err instanceof DOMException && err.name === 'AbortError',
     )
+    assert.equal(abortCalls, 1)
 
+    let timeoutCalls = 0
     await assert.rejects(
       () =>
         fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
           baseUrl: 'https://api.example.com',
           isDev: false,
           timeoutMs: 15,
-          fetchFn: abortingFetch,
+          retryDelayMs: 5,
+          fetchFn: (_input, init) => {
+            timeoutCalls += 1
+            return abortingFetch(_input, init)
+          },
         }),
       (err: unknown) =>
         err instanceof GraphApiError &&
         err.status === 504 &&
-        err.message.includes('too long to respond'),
+        err.retryable === true &&
+        err.message.includes('taking longer than expected'),
     )
+    assert.equal(timeoutCalls, 1)
+  })
+
+  it('supports stale-request cancellation via AbortController across sequential calls', async () => {
+    const firstController = new AbortController()
+    const secondController = new AbortController()
+
+    const firstPromise = fetchEquationGraph(
+      { ...SAMPLE_PAYLOAD, equation: 'x' },
+      firstController.signal,
+      {
+        baseUrl: 'https://api.example.com',
+        isDev: false,
+        fetchFn: (_input, init) =>
+          new Promise((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            })
+            setTimeout(() => resolve(makeOkGraphResponse('x')), 60)
+          }),
+      },
+    )
+
+    firstController.abort()
+
+    const secondData = await fetchEquationGraph(
+      { ...SAMPLE_PAYLOAD, equation: 'sin(x)+x^2' },
+      secondController.signal,
+      {
+        baseUrl: 'https://api.example.com',
+        isDev: false,
+        fetchFn: async () => makeOkGraphResponse('sin(x)+x^2'),
+      },
+    )
+
+    await assert.rejects(
+      () => firstPromise,
+      (err: unknown) =>
+        err instanceof DOMException && err.name === 'AbortError',
+    )
+    assert.equal(secondData.equation, 'sin(x)+x^2')
+  })
+})
+
+describe('checkBackendHealth', () => {
+  it('returns true for {status: ok} and false cleanly on failures without throwing', async () => {
+    const ok = await checkBackendHealth(undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async () =>
+        new Response(JSON.stringify({ status: 'ok' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+    assert.equal(ok, true)
+
+    const down = await checkBackendHealth(undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    assert.equal(down, false)
   })
 })
