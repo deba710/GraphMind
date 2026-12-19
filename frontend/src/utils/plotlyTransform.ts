@@ -1,4 +1,4 @@
-import type { Config, Data, Layout } from 'plotly.js-dist-min'
+import type { Config, Data, Layout, Shape } from 'plotly.js-dist-min'
 import type { Theme } from '../hooks/useTheme'
 import type {
   GraphCoordinatePoint,
@@ -185,6 +185,53 @@ export function computeInitialYRange(
   return [minY - pad, maxY + pad]
 }
 
+export function buildDiscontinuityShapes(
+  equations: ValidatedEquation[],
+  plotStates: Record<string, EquationPlotState>,
+): Partial<Shape>[] {
+  const shapes: Partial<Shape>[] = []
+
+  for (const equation of equations) {
+    if (!equation.visible) {
+      continue
+    }
+    const plotState = plotStates[equation.id]
+    if (!plotState || plotState.status !== 'success' || !plotState.data) {
+      continue
+    }
+
+    const seenX = new Set<string>()
+    for (const item of plotState.data.discontinuities) {
+      if (item.type !== 'vertical_asymptote' || !Number.isFinite(item.x)) {
+        continue
+      }
+      const key = String(item.x)
+      if (seenX.has(key)) {
+        continue
+      }
+      seenX.add(key)
+
+      shapes.push({
+        type: 'line',
+        xref: 'x',
+        yref: 'paper',
+        x0: item.x,
+        x1: item.x,
+        y0: 0,
+        y1: 1,
+        opacity: 0.72,
+        line: {
+          color: equation.color,
+          width: 1.4,
+          dash: 'dash',
+        },
+      })
+    }
+  }
+
+  return shapes
+}
+
 export function buildPlotlyTraces(
   equations: ValidatedEquation[],
   plotStates: Record<string, EquationPlotState>,
@@ -205,25 +252,71 @@ export function buildPlotlyTraces(
       plotState.data.discontinuities,
     )
 
-    if (series.x.length === 0) {
-      continue
-    }
-
     const labelExpression = plotState.plottedExpression ?? equation.expression
 
-    traces.push({
-      type: 'scatter',
-      mode: 'lines',
-      name: `y = ${labelExpression}`,
-      x: series.x,
-      y: series.y,
-      connectgaps: false,
-      line: {
-        color: equation.color,
-        width: 2.2,
-      },
-      hovertemplate: `y = ${labelExpression}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
-    })
+    if (series.x.length > 0) {
+      traces.push({
+        type: 'scatter',
+        mode: 'lines',
+        name: `y = ${labelExpression}`,
+        x: series.x,
+        y: series.y,
+        connectgaps: false,
+        line: {
+          color: equation.color,
+          width: 2.2,
+        },
+        hovertemplate: `y = ${labelExpression}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+      })
+    }
+
+    const holeX: number[] = []
+    const holeY: number[] = []
+    const seenHoles = new Set<string>()
+
+    for (const item of plotState.data.discontinuities) {
+      if (item.type !== 'removable') {
+        continue
+      }
+      if (
+        !Array.isArray(item.missing_point) ||
+        item.missing_point.length !== 2
+      ) {
+        continue
+      }
+      const [mx, my] = item.missing_point
+      if (!Number.isFinite(mx) || !Number.isFinite(my)) {
+        continue
+      }
+      const key = `${mx}:${my}`
+      if (seenHoles.has(key)) {
+        continue
+      }
+      seenHoles.add(key)
+      holeX.push(mx)
+      holeY.push(my)
+    }
+
+    if (holeX.length > 0) {
+      traces.push({
+        type: 'scatter',
+        mode: 'markers',
+        name: `y = ${labelExpression} (holes)`,
+        showlegend: false,
+        x: holeX,
+        y: holeY,
+        marker: {
+          symbol: 'circle-open',
+          size: 8,
+          color: equation.color,
+          line: {
+            color: equation.color,
+            width: 2,
+          },
+        },
+        hovertemplate: `y = ${labelExpression}<br>Removable hole<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+      })
+    }
   }
 
   return traces
@@ -340,6 +433,7 @@ export function buildPlotlyLayout(options: {
   viewOptions: GraphViewOptions
   compact?: boolean
   uiRevision?: string
+  shapes?: Partial<Shape>[]
 }): Partial<Layout> {
   const {
     theme,
@@ -348,6 +442,7 @@ export function buildPlotlyLayout(options: {
     viewOptions,
     compact = false,
     uiRevision,
+    shapes = [],
   } = options
   const isDark = theme === 'dark'
 
@@ -408,6 +503,7 @@ export function buildPlotlyLayout(options: {
       color: textColor,
     },
     hovermode: 'closest',
+    shapes,
     hoverlabel: {
       bgcolor: hoverBg,
       bordercolor: hoverBorder,

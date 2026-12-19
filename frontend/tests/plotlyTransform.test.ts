@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { ScatterData } from 'plotly.js-dist-min'
 import type { GraphResponsePayload } from '../src/services/graphTypes.ts'
 import type {
   EquationPlotState,
   ValidatedEquation,
 } from '../src/types/workspace.ts'
 import {
+  buildDiscontinuityShapes,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
@@ -265,5 +267,161 @@ describe('buildPlotlyLayout & buildPlotlyConfig', () => {
     assert.equal(config.displayModeBar, false)
     assert.equal(config.displaylogo, false)
     assert.equal(config.doubleClick, 'reset')
+  })
+
+  it('renders open-circle markers for removable holes without connecting lines and deduplicates', () => {
+    const equations: ValidatedEquation[] = [
+      {
+        id: 'eq-1',
+        expression: '(x^2 - 1)/(x - 1)',
+        color: '#0f766e',
+        visible: true,
+        validation: { status: 'valid', message: null },
+      },
+      {
+        id: 'eq-2',
+        expression: 'sin(x)/x',
+        color: '#be123c',
+        visible: false,
+        validation: { status: 'valid', message: null },
+      },
+    ]
+
+    const plotStates: Record<string, EquationPlotState> = {
+      'eq-1': {
+        status: 'success',
+        data: makeResponse({
+          equation: '(x^2 - 1)/(x - 1)',
+          coordinates: [
+            { x: 0, y: 1 },
+            { x: 1, y: null },
+            { x: 2, y: 3 },
+          ],
+          discontinuities: [
+            {
+              x: 1,
+              type: 'removable',
+              limit_value: 2,
+              missing_point: [1, 2],
+            },
+            {
+              x: 1,
+              type: 'removable',
+              limit_value: 2,
+              missing_point: [1, 2],
+            },
+            {
+              x: 1.5,
+              type: 'removable',
+            },
+            {
+              x: 0.5,
+              type: 'jump_discontinuity',
+            },
+            {
+              x: 0.25,
+              type: 'unknown',
+            },
+          ],
+        }),
+        error: null,
+        plottedExpression: '(x^2 - 1)/(x - 1)',
+      },
+      'eq-2': {
+        status: 'success',
+        data: makeResponse({
+          equation: 'sin(x)/x',
+          discontinuities: [
+            {
+              x: 0,
+              type: 'removable',
+              limit_value: 1,
+              missing_point: [0, 1],
+            },
+          ],
+        }),
+        error: null,
+        plottedExpression: 'sin(x)/x',
+      },
+    }
+
+    const traces = buildPlotlyTraces(equations, plotStates)
+    assert.equal(traces.length, 2)
+    const lineTrace = traces[0] as Partial<ScatterData>
+    const holeTrace = traces[1] as Partial<ScatterData>
+    assert.equal(lineTrace.mode, 'lines')
+    assert.equal(holeTrace.mode, 'markers')
+    assert.equal(holeTrace.showlegend, false)
+    assert.deepEqual(holeTrace.x, [1])
+    assert.deepEqual(holeTrace.y, [2])
+    const marker = holeTrace.marker as { symbol?: string; color?: string }
+    assert.equal(marker.symbol, 'circle-open')
+    assert.equal(marker.color, '#0f766e')
+  })
+
+  it('builds paper-relative dashed shapes for vertical asymptotes respecting visibility and deduplication', () => {
+    const equations: ValidatedEquation[] = [
+      {
+        id: 'eq-1',
+        expression: '1/x',
+        color: '#0f766e',
+        visible: true,
+        validation: { status: 'valid', message: null },
+      },
+      {
+        id: 'eq-2',
+        expression: '1/(x - 2)',
+        color: '#be123c',
+        visible: false,
+        validation: { status: 'valid', message: null },
+      },
+    ]
+
+    const plotStates: Record<string, EquationPlotState> = {
+      'eq-1': {
+        status: 'success',
+        data: makeResponse({
+          equation: '1/x',
+          discontinuities: [
+            { x: 0, type: 'vertical_asymptote' },
+            { x: 0, type: 'vertical_asymptote' },
+            { x: 1, type: 'jump_discontinuity' },
+            { x: 2, type: 'unknown' },
+          ],
+        }),
+        error: null,
+        plottedExpression: '1/x',
+      },
+      'eq-2': {
+        status: 'success',
+        data: makeResponse({
+          equation: '1/(x - 2)',
+          discontinuities: [{ x: 2, type: 'vertical_asymptote' }],
+        }),
+        error: null,
+        plottedExpression: '1/(x - 2)',
+      },
+    }
+
+    const shapes = buildDiscontinuityShapes(equations, plotStates)
+    assert.equal(shapes.length, 1)
+    assert.equal(shapes[0].type, 'line')
+    assert.equal(shapes[0].xref, 'x')
+    assert.equal(shapes[0].yref, 'paper')
+    assert.equal(shapes[0].x0, 0)
+    assert.equal(shapes[0].x1, 0)
+    assert.equal(shapes[0].y0, 0)
+    assert.equal(shapes[0].y1, 1)
+    assert.equal(shapes[0].line?.dash, 'dash')
+    assert.equal(shapes[0].line?.color, '#0f766e')
+
+    const layout = buildPlotlyLayout({
+      theme: 'light',
+      interval: { xMin: -5, xMax: 5 },
+      yRange: [-10, 10],
+      viewOptions: { showGrid: true, showAxes: true, showTicks: true },
+      shapes,
+    })
+    assert.equal(layout.shapes?.length, 1)
   })
 })
