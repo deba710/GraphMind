@@ -19,6 +19,7 @@ import type {
   ValidatedEquation,
 } from '../../types/workspace'
 import {
+  buildDiscontinuityShapes,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
@@ -166,6 +167,11 @@ export function GraphWorkspace({
     [visibleResponses],
   )
 
+  const discontinuityShapes = useMemo(
+    () => buildDiscontinuityShapes(equations, plotStates),
+    [equations, plotStates],
+  )
+
   const plotlyLayout = useMemo(
     () =>
       buildPlotlyLayout({
@@ -174,8 +180,16 @@ export function GraphWorkspace({
         yRange: defaultYRange,
         viewOptions,
         compact: isCompactCanvas,
+        shapes: discontinuityShapes,
       }),
-    [theme, interval, defaultYRange, viewOptions, isCompactCanvas],
+    [
+      theme,
+      interval,
+      defaultYRange,
+      viewOptions,
+      isCompactCanvas,
+      discontinuityShapes,
+    ],
   )
 
   const plotlyConfig = useMemo(() => buildPlotlyConfig(), [])

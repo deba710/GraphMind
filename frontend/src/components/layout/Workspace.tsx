@@ -126,7 +126,11 @@ export function Workspace({
       </section>
 
       <aside className="right-panel" aria-label="Mathematical analysis">
-        <AnalysisPanel hasExpression={hasNonEmptyEquation} />
+        <AnalysisPanel
+          hasExpression={hasNonEmptyEquation}
+          equations={equations}
+          plotStates={plotStates}
+        />
       </aside>
     </main>
   )
