@@ -122,6 +122,7 @@ def create_app() -> FastAPI:
                 "interval": analysis["interval"],
                 "domain": analysis["domain"],
                 "discontinuities": analysis["discontinuities"],
+                "discontinuity_analysis": analysis["discontinuity_analysis"],
             }
 
         except ValueError as error:

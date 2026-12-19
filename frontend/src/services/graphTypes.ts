@@ -1,4 +1,8 @@
-import type { DiscontinuityResult, DomainResult } from '../types/analysis'
+import type {
+  DiscontinuityAnalysisMetadata,
+  DiscontinuityResult,
+  DomainResult,
+} from '../types/analysis'
 
 export interface GraphCoordinatePoint {
   x: number
@@ -25,4 +29,5 @@ export interface GraphResponsePayload {
   }
   domain: DomainResult
   discontinuities: DiscontinuityResult[]
+  discontinuity_analysis?: DiscontinuityAnalysisMetadata
 }

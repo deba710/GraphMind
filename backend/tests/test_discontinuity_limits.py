@@ -38,3 +38,45 @@ def test_vertical_asymptote_has_no_missing_point():
     assert result[0]["type"] == "vertical_asymptote"
     assert "limit_value" not in result[0]
     assert "missing_point" not in result[0]
+
+
+def test_oscillatory_sine_reciprocal_not_classified_as_jump():
+    result = equation_engine.classify_discontinuities(
+        "sin(1/x)", -1, 1, 100
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 0.0
+    assert result[0]["type"] == "unknown"
+
+
+def test_oscillatory_cosine_reciprocal_not_classified_as_jump():
+    result = equation_engine.classify_discontinuities(
+        "cos(1/x)", -1, 1, 100
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 0.0
+    assert result[0]["type"] == "unknown"
+
+
+def test_shifted_oscillatory_expression_not_classified_as_jump():
+    result = equation_engine.classify_discontinuities(
+        "2 + sin(1/x)", -1, 1, 100
+    )
+
+    assert len(result) == 1
+    assert result[0]["x"] == 0.0
+    assert result[0]["type"] == "unknown"
+
+
+def test_genuine_jump_discontinuities_remain_classified_correctly():
+    abs_ratio = equation_engine.classify_discontinuities(
+        "abs(x)/x", -1, 1, 100
+    )
+    logistic_step = equation_engine.classify_discontinuities(
+        "1/(1 + exp(1/x))", -1, 1, 100
+    )
+
+    assert abs_ratio == [{"x": 0.0, "type": "jump_discontinuity"}]
+    assert logistic_step == [{"x": 0.0, "type": "jump_discontinuity"}]

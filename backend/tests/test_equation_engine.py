@@ -367,3 +367,77 @@ def test_classify_decimal_vertical_asymptote(engine):
 
     assert len(result) == 1
     assert result[0]["type"] == "vertical_asymptote"
+
+
+def test_classify_negative_first_power_vertical_asymptote(engine):
+    result = engine.classify_discontinuities(
+        "(x - 1)**(-1)",
+        x_min=0,
+        x_max=2,
+        samples=100
+    )
+
+    assert result == [{"x": 1.0, "type": "vertical_asymptote"}]
+
+
+def test_classify_negative_second_power_vertical_asymptote(engine):
+    result = engine.classify_discontinuities(
+        "(x - 1)**(-2)",
+        x_min=0,
+        x_max=2,
+        samples=100
+    )
+
+    assert result == [{"x": 1.0, "type": "vertical_asymptote"}]
+
+
+def test_classify_transcendental_negative_power_pole(engine):
+    result = engine.classify_discontinuities(
+        "(x - cos(x))**(-1)",
+        x_min=0,
+        x_max=2,
+        samples=100
+    )
+
+    assert len(result) == 1
+    assert result[0]["type"] == "vertical_asymptote"
+    assert abs(result[0]["x"] - 0.73908513) < 1e-6
+
+
+def test_coordinate_gap_inserted_for_removable_hole_between_samples(engine):
+    coords = engine.generate_coordinates(
+        "(x**2 - 0.01)/(x - 0.1)", -1, 1, 5
+    )
+
+    gap_points = [pt for pt in coords if pt["y"] is None]
+    assert gap_points == [{"x": 0.1, "y": None}]
+    assert len(coords) == 6
+    assert all(pt["y"] is not None for pt in coords if pt["x"] != 0.1)
+
+
+def test_coordinate_gap_inserted_for_jump_between_samples(engine):
+    coords = engine.generate_coordinates(
+        "abs(x - 0.1)/(x - 0.1)", -1, 1, 5
+    )
+
+    gap_points = [pt for pt in coords if pt["y"] is None]
+    assert gap_points == [{"x": 0.1, "y": None}]
+    assert [pt["y"] for pt in coords if pt["x"] < 0.1] == [-1, -1, -1]
+    assert [pt["y"] for pt in coords if pt["x"] > 0.1] == [1, 1]
+
+
+def test_coordinate_gaps_preserved_with_adaptive_sampling_and_negative_power(engine):
+    adaptive_irrational = engine.generate_coordinates(
+        "1/(x**2 - 2)", -2, 2, 5, adaptive=True
+    )
+    none_x = sorted(pt["x"] for pt in adaptive_irrational if pt["y"] is None)
+    assert len(none_x) == 2
+    assert math.isclose(none_x[0], -math.sqrt(2), abs_tol=1e-7)
+    assert math.isclose(none_x[1], math.sqrt(2), abs_tol=1e-7)
+
+    neg_power_coords = engine.generate_coordinates(
+        "(x - 0.1)**(-2)", -1, 1, 5
+    )
+    assert [pt for pt in neg_power_coords if pt["y"] is None] == [
+        {"x": 0.1, "y": None}
+    ]

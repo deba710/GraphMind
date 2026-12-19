@@ -253,7 +253,7 @@ def test_unresolved_domain_remains_unresolved():
     response = client.post(
         "/api/v1/graph",
         json={
-            "equation": "tan(x)",
+            "equation": "1/(x - cos(x))",
             "x_min": -4,
             "x_max": 4,
             "samples": 500
@@ -434,3 +434,127 @@ def test_unexpected_exception_returns_safe_json_500(monkeypatch, caplog):
     assert "sensitive internal detail" not in detail
     assert "Traceback" not in detail
     assert "Unhandled error while processing graph request" in caplog.text
+
+
+def test_graph_endpoint_returns_complete_discontinuity_analysis_metadata():
+    from engine.equation_engine import equation_engine
+
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "1/x",
+            "x_min": -2,
+            "x_max": 2,
+            "samples": 50,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["success"] is True
+    assert isinstance(data["coordinates"], list)
+    assert isinstance(data["discontinuities"], list)
+    assert data["interval"] == {"x_min": -2, "x_max": 2}
+    assert data["domain"]["status"] == "success"
+
+    meta = data["discontinuity_analysis"]
+    assert meta == {
+        "status": "complete",
+        "is_complete": True,
+        "truncated": False,
+        "failed": False,
+        "max_candidates": equation_engine.MAX_PERIODIC_CANDIDATES,
+        "reason": None,
+    }
+
+
+def test_graph_endpoint_preserves_truncated_analysis_metadata_in_json():
+    from engine.equation_engine import equation_engine
+
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "tan(10000*x)",
+            "x_min": -100,
+            "x_max": 100,
+            "samples": 50,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["success"] is True
+    assert isinstance(data["coordinates"], list)
+    assert isinstance(data["discontinuities"], list)
+    assert 0 < len(data["discontinuities"]) <= equation_engine.MAX_PERIODIC_CANDIDATES
+
+    meta = data["discontinuity_analysis"]
+    assert meta["status"] == "truncated"
+    assert meta["is_complete"] is False
+    assert meta["truncated"] is True
+    assert meta["failed"] is False
+    assert meta["max_candidates"] == equation_engine.MAX_PERIODIC_CANDIDATES
+    assert meta["reason"] is not None
+
+
+def test_graph_endpoint_preserves_failed_analysis_metadata_in_json(monkeypatch):
+    import sympy as sp
+
+    def raise_solver_error(*_args, **_kwargs):
+        raise NotImplementedError("Simulated solver failure")
+
+    monkeypatch.setattr(sp, "singularities", raise_solver_error)
+
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "x**2",
+            "x_min": -2,
+            "x_max": 2,
+            "samples": 20,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["success"] is True
+    assert data["discontinuities"] == []
+    assert isinstance(data["discontinuities"], list)
+    assert data["domain"]["status"] == "success"
+
+    meta = data["discontinuity_analysis"]
+    assert meta["status"] == "failed"
+    assert meta["is_complete"] is False
+    assert meta["failed"] is True
+    assert meta["truncated"] is False
+    assert "NotImplementedError" in meta["reason"]
+
+
+def test_graph_endpoint_preserves_both_truncated_and_failed_flags():
+    from engine.equation_engine import equation_engine
+
+    response = client.post(
+        "/api/v1/graph",
+        json={
+            "equation": "tan(10000*x) + 1/(x - cos(x))",
+            "x_min": -100,
+            "x_max": 100,
+            "samples": 50,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert isinstance(data["discontinuities"], list)
+    assert 0 < len(data["discontinuities"]) <= equation_engine.MAX_PERIODIC_CANDIDATES + 1
+
+    meta = data["discontinuity_analysis"]
+    assert meta["status"] == "failed"
+    assert meta["is_complete"] is False
+    assert meta["truncated"] is True
+    assert meta["failed"] is True
+    assert meta["reason"] is not None

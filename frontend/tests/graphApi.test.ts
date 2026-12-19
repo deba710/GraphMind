@@ -416,3 +416,81 @@ describe('checkBackendHealth', () => {
     assert.equal(down, false)
   })
 })
+
+describe('discontinuity_analysis metadata contract', () => {
+  it('preserves optional discontinuity_analysis metadata from the backend response', async () => {
+    const data = await fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            equation: 'tan(10000*x)',
+            adaptive: false,
+            total_points: 1,
+            coordinates: [{ x: 0, y: 0 }],
+            interval: { x_min: -100, x_max: 100 },
+            domain: { status: 'success', equation: 'tan(10000*x)', domain: null, boundaries: [] },
+            discontinuities: [{ x: 0.00015708, type: 'vertical_asymptote' }],
+            discontinuity_analysis: {
+              status: 'truncated',
+              is_complete: false,
+              truncated: true,
+              failed: false,
+              max_candidates: 2000,
+              reason: 'Periodic enumeration truncated at safety limit (2000)',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    })
+
+    assert.equal(data.discontinuities.length, 1)
+    assert.equal(data.discontinuity_analysis?.status, 'truncated')
+    assert.equal(data.discontinuity_analysis?.is_complete, false)
+    assert.equal(data.discontinuity_analysis?.truncated, true)
+    assert.equal(data.discontinuity_analysis?.failed, false)
+  })
+
+  it('preserves resolved and unresolved DomainBoundary entries from backend responses', async () => {
+    const resolvedBoundary: import('../src/types/analysis.ts').DomainBoundary = {
+      value: 0,
+      included: false,
+    }
+    const unresolvedBoundary: import('../src/types/analysis.ts').DomainBoundary = {
+      value: 'pi/2',
+      included: null,
+      status: 'unresolved',
+    }
+
+    const data = await fetchEquationGraph(SAMPLE_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            equation: 'sqrt(x - 1)*tan(x)',
+            adaptive: false,
+            total_points: 1,
+            coordinates: [{ x: 1, y: 0 }],
+            interval: { x_min: 0, x_max: 5 },
+            domain: {
+              status: 'success',
+              equation: 'sqrt(x - 1)*tan(x)',
+              domain: null,
+              boundaries: [resolvedBoundary, unresolvedBoundary],
+            },
+            discontinuities: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    })
+
+    assert.deepEqual(data.domain.boundaries, [
+      { value: 0, included: false },
+      { value: 'pi/2', included: null, status: 'unresolved' },
+    ])
+  })
+})
