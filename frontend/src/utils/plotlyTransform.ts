@@ -3,6 +3,9 @@ import type { Theme } from '../hooks/useTheme'
 import type {
   GraphCoordinatePoint,
   GraphResponsePayload,
+  ParametricCoordinatePoint,
+  ParametricDiscontinuity,
+  ParametricResponsePayload,
 } from '../services/graphTypes'
 import type { DiscontinuityResult } from '../types/analysis'
 import type {
@@ -19,6 +22,12 @@ const BREAKING_DISCONTINUITY_TYPES = new Set<DiscontinuityResult['type']>([
 ])
 
 export interface PlotlySeries {
+  x: (number | null)[]
+  y: (number | null)[]
+}
+
+export interface ParametricPlotlySeries {
+  t: (number | null)[]
   x: (number | null)[]
   y: (number | null)[]
 }
@@ -322,6 +331,245 @@ export function buildPlotlyTraces(
   return traces
 }
 
+const PARAMETRIC_BREAKING_KINDS = new Set<ParametricDiscontinuity['kind']>([
+  'singularity',
+  'excluded_boundary',
+  'uncertain',
+])
+
+function segmentCrossesParametricDiscontinuity(
+  prevT: number,
+  nextT: number,
+  discontinuity: ParametricDiscontinuity,
+): boolean {
+  const minT = Math.min(prevT, nextT)
+  const maxT = Math.max(prevT, nextT)
+
+  if (
+    Number.isFinite(discontinuity.t) &&
+    minT <= discontinuity.t &&
+    discontinuity.t <= maxT
+  ) {
+    return true
+  }
+
+  if (
+    Array.isArray(discontinuity.bracket) &&
+    discontinuity.bracket.length === 2
+  ) {
+    const [b0, b1] = discontinuity.bracket
+    if (Number.isFinite(b0) && Number.isFinite(b1)) {
+      const bMin = Math.min(b0, b1)
+      const bMax = Math.max(b0, b1)
+      if (minT <= bMax && maxT >= bMin) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+/**
+ * Converts ordered parametric coordinates `{ t, x, y }` into Plotly series
+ * strictly preserving backend `t`-order (never sorting by `x` or deduplicating
+ * repeated `(x, y)` coordinates) while breaking segments across null/non-finite
+ * samples and `t_discontinuities` (including uncertain brackets).
+ */
+export function buildParametricSeriesWithDiscontinuities(
+  coordinates: ParametricCoordinatePoint[],
+  discontinuities: ParametricDiscontinuity[],
+): ParametricPlotlySeries {
+  const breakingDiscontinuities = discontinuities.filter((item) =>
+    PARAMETRIC_BREAKING_KINDS.has(item.kind),
+  )
+
+  const t: (number | null)[] = []
+  const x: (number | null)[] = []
+  const y: (number | null)[] = []
+
+  let lastFiniteT: number | null = null
+
+  const pushGap = () => {
+    if (x.length > 0 && x[x.length - 1] !== null) {
+      t.push(null)
+      x.push(null)
+      y.push(null)
+    }
+  }
+
+  for (const point of coordinates) {
+    if (
+      point.x === null ||
+      point.x === undefined ||
+      point.y === null ||
+      point.y === undefined ||
+      !Number.isFinite(point.t) ||
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y)
+    ) {
+      pushGap()
+      lastFiniteT = null
+      continue
+    }
+
+    if (
+      lastFiniteT !== null &&
+      breakingDiscontinuities.some((item) =>
+        segmentCrossesParametricDiscontinuity(lastFiniteT!, point.t, item),
+      )
+    ) {
+      pushGap()
+    }
+
+    t.push(point.t)
+    x.push(point.x)
+    y.push(point.y)
+    lastFiniteT = point.t
+  }
+
+  if (x.length > 0 && x[x.length - 1] === null) {
+    t.pop()
+    x.pop()
+    y.pop()
+  }
+
+  return { t, x, y }
+}
+
+export function buildParametricPlotlyTraces(
+  data: ParametricResponsePayload,
+  options?: {
+    color?: string
+    name?: string
+  },
+): Data[] {
+  const series = buildParametricSeriesWithDiscontinuities(
+    data.coordinates,
+    data.t_discontinuities,
+  )
+
+  if (series.x.length === 0) {
+    return []
+  }
+
+  const color = options?.color ?? '#087f83'
+  const label =
+    options?.name ?? `(${data.x_expression}, ${data.y_expression})`
+
+  return [
+    {
+      type: 'scatter',
+      mode: 'lines',
+      name: label,
+      x: series.x,
+      y: series.y,
+      customdata: series.t,
+      connectgaps: false,
+      line: {
+        color,
+        width: 2.2,
+      },
+      hovertemplate: `${label}<br>t: %{customdata:.4g}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+    },
+  ]
+}
+
+function computeAxisRange(
+  values: number[],
+  hasSingularity: boolean,
+): [number, number] {
+  if (values.length === 0) {
+    return [-10, 10]
+  }
+
+  const sorted = [...values].sort((a, b) => a - b)
+  const minVal = sorted[0]
+  const maxVal = sorted[sorted.length - 1]
+
+  if (minVal === maxVal) {
+    const pad = Math.max(Math.abs(minVal) * 0.25, 2)
+    return [minVal - pad, maxVal + pad]
+  }
+
+  const totalSpan = maxVal - minVal
+
+  if (hasSingularity) {
+    const q05 = quantile(sorted, 0.05)
+    const q25 = quantile(sorted, 0.25)
+    const q75 = quantile(sorted, 0.75)
+    const q95 = quantile(sorted, 0.95)
+    const coreSpan = Math.max(q95 - q05, q75 - q25, 1)
+
+    const hasAsymptoteSpike = totalSpan > 15 * coreSpan
+
+    if (hasAsymptoteSpike) {
+      const iqr = Math.max(q75 - q25, 1)
+      const lowerCore = Math.max(minVal, Math.min(q05, q25 - 2.5 * iqr))
+      const upperCore = Math.min(maxVal, Math.max(q95, q75 + 2.5 * iqr))
+      const span = Math.max(upperCore - lowerCore, 4)
+      const pad = span * 0.18
+      const clampedMin = lowerCore - pad
+      const clampedMax = upperCore + pad
+      if (clampedMin < clampedMax) {
+        return [clampedMin, clampedMax]
+      }
+    }
+  }
+
+  const pad = Math.max(totalSpan * 0.08, 0.5)
+  return [minVal - pad, maxVal + pad]
+}
+
+/**
+ * Computes initial `[xRange, yRange]` for a parametric curve from finite
+ * `(x, y)` coordinate pairs without modifying or discarding any response data.
+ * Only applies asymptote spike clamping when discontinuity metadata reports
+ * singularities or uncertain poles, preserving legitimate large coordinates.
+ */
+export function computeParametricViewportRanges(
+  data: ParametricResponsePayload | null,
+): ViewportRanges {
+  if (!data || data.coordinates.length === 0) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
+
+  const finiteX: number[] = []
+  const finiteY: number[] = []
+
+  for (const point of data.coordinates) {
+    if (
+      point.x !== null &&
+      point.y !== null &&
+      Number.isFinite(point.x) &&
+      Number.isFinite(point.y)
+    ) {
+      finiteX.push(point.x)
+      finiteY.push(point.y)
+    }
+  }
+
+  if (finiteX.length === 0) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
+
+  const hasXSingularity = data.t_discontinuities.some(
+    (d) =>
+      (d.kind === 'singularity' || d.kind === 'uncertain') &&
+      (d.component === 'x' || d.component === 'both'),
+  )
+  const hasYSingularity = data.t_discontinuities.some(
+    (d) =>
+      (d.kind === 'singularity' || d.kind === 'uncertain') &&
+      (d.component === 'y' || d.component === 'both'),
+  )
+
+  return {
+    xRange: computeAxisRange(finiteX, hasXSingularity),
+    yRange: computeAxisRange(finiteY, hasYSingularity),
+  }
+}
+
 export interface PinchViewportInput {
   xRange: [number, number]
   yRange: [number, number]
@@ -429,20 +677,24 @@ export function computePinchedViewportRange(
 export function buildPlotlyLayout(options: {
   theme: Theme
   interval: GraphInterval
+  xRange?: [number, number]
   yRange: [number, number]
   viewOptions: GraphViewOptions
   compact?: boolean
   uiRevision?: string
   shapes?: Partial<Shape>[]
+  equalAspectRatio?: boolean
 }): Partial<Layout> {
   const {
     theme,
     interval,
+    xRange,
     yRange,
     viewOptions,
     compact = false,
     uiRevision,
     shapes = [],
+    equalAspectRatio = false,
   } = options
   const isDark = theme === 'dark'
 
@@ -513,7 +765,7 @@ export function buildPlotlyLayout(options: {
       },
     },
     xaxis: {
-      range: [interval.xMin, interval.xMax],
+      range: xRange ?? [interval.xMin, interval.xMax],
       showgrid: viewOptions.showGrid,
       gridcolor: gridColor,
       gridwidth: 1,
@@ -536,6 +788,9 @@ export function buildPlotlyLayout(options: {
     },
     yaxis: {
       range: yRange,
+      ...(equalAspectRatio
+        ? { scaleanchor: 'x' as const, scaleratio: 1 }
+        : {}),
       showgrid: viewOptions.showGrid,
       gridcolor: gridColor,
       gridwidth: 1,
