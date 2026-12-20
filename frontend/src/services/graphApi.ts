@@ -1,6 +1,8 @@
 import type {
   GraphRequestPayload,
   GraphResponsePayload,
+  ParametricRequestPayload,
+  ParametricResponsePayload,
 } from './graphTypes'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 55_000
@@ -208,9 +210,9 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-async function performSingleGraphRequest(
+async function performSingleGraphRequest<TRequest, TResponse>(
   endpoint: string,
-  payload: GraphRequestPayload,
+  payload: TRequest,
   signal: AbortSignal | undefined,
   options: {
     timeoutMs: number
@@ -219,7 +221,7 @@ async function performSingleGraphRequest(
     onPhaseChange?: (phase: GraphRequestPhase) => void
     fetchImpl: typeof fetch
   },
-): Promise<GraphResponsePayload> {
+): Promise<TResponse> {
   const {
     timeoutMs,
     wakeUpNoticeMs,
@@ -338,7 +340,7 @@ async function performSingleGraphRequest(
     throw new GraphApiError('Malformed response from graph API.', 502, false)
   }
 
-  return data as GraphResponsePayload
+  return data as TResponse
 }
 
 function shouldRetryAttempt(error: unknown): boolean {
@@ -359,17 +361,18 @@ function shouldRetryAttempt(error: unknown): boolean {
   return error.status === 0 || isTransientStatus(error.status)
 }
 
-export async function fetchEquationGraph(
-  payload: GraphRequestPayload,
+async function postGraphApi<TRequest, TResponse>(
+  endpointPath: string,
+  payload: TRequest,
   signal?: AbortSignal,
   options?: GraphApiRequestOptions,
-): Promise<GraphResponsePayload> {
+): Promise<TResponse> {
   if (signal?.aborted) {
     throw createAbortError()
   }
 
   const baseUrl = resolveApiBaseUrl(options?.baseUrl, options?.isDev)
-  const endpoint = `${baseUrl}/api/v1/graph`
+  const endpoint = `${baseUrl}${endpointPath}`
   const timeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const wakeUpNoticeMs = options?.wakeUpNoticeMs ?? DEFAULT_WAKE_UP_NOTICE_MS
   const retryDelayMs = options?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
@@ -379,13 +382,18 @@ export async function fetchEquationGraph(
   let attempt = 0
   while (true) {
     try {
-      return await performSingleGraphRequest(endpoint, payload, signal, {
-        timeoutMs,
-        wakeUpNoticeMs,
-        isBackendWarm: Boolean(options?.isBackendWarm),
-        onPhaseChange: options?.onPhaseChange,
-        fetchImpl,
-      })
+      return await performSingleGraphRequest<TRequest, TResponse>(
+        endpoint,
+        payload,
+        signal,
+        {
+          timeoutMs,
+          wakeUpNoticeMs,
+          isBackendWarm: Boolean(options?.isBackendWarm),
+          onPhaseChange: options?.onPhaseChange,
+          fetchImpl,
+        },
+      )
     } catch (error) {
       if (
         (error instanceof DOMException && error.name === 'AbortError') ||
@@ -417,6 +425,32 @@ export async function fetchEquationGraph(
       throw error
     }
   }
+}
+
+export async function fetchEquationGraph(
+  payload: GraphRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<GraphResponsePayload> {
+  return postGraphApi<GraphRequestPayload, GraphResponsePayload>(
+    '/api/v1/graph',
+    payload,
+    signal,
+    options,
+  )
+}
+
+export async function fetchParametricGraph(
+  payload: ParametricRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<ParametricResponsePayload> {
+  return postGraphApi<ParametricRequestPayload, ParametricResponsePayload>(
+    '/api/v1/parametric',
+    payload,
+    signal,
+    options,
+  )
 }
 
 /**
