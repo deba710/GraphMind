@@ -27,9 +27,12 @@ function parseIntervalBound(
 export function validateIntervalInputs(
   xMinInput: string,
   xMaxInput: string,
+  options?: { minLabel?: string; maxLabel?: string },
 ): IntervalValidationResult {
-  const minParsed = parseIntervalBound(xMinInput, 'x min')
-  const maxParsed = parseIntervalBound(xMaxInput, 'x max')
+  const minLabel = options?.minLabel ?? 'x min'
+  const maxLabel = options?.maxLabel ?? 'x max'
+  const minParsed = parseIntervalBound(xMinInput, minLabel)
+  const maxParsed = parseIntervalBound(xMaxInput, maxLabel)
 
   let rangeError: string | null = null
   if (
@@ -37,7 +40,7 @@ export function validateIntervalInputs(
     maxParsed.value !== null &&
     minParsed.value >= maxParsed.value
   ) {
-    rangeError = 'x min must be strictly less than x max.'
+    rangeError = `${minLabel} must be strictly less than ${maxLabel}.`
   }
 
   const isValid =

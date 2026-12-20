@@ -33,20 +33,35 @@ class ValidationSyntaxError extends Error {
   }
 }
 
-function stripOptionalLeadingAssignment(raw: string): string {
+export type ExpressionVariable = 'x' | 't'
+
+function stripOptionalLeadingAssignment(
+  raw: string,
+  variable: ExpressionVariable,
+): string {
   const trimmed = raw.trim()
-  const match = /^[yY]\s*=(.*)$/.exec(trimmed)
+  const pattern =
+    variable === 't'
+      ? /^[xXyY](?:\(\s*t\s*\))?\s*=(.*)$/
+      : /^[yY]\s*=(.*)$/
+  const match = pattern.exec(trimmed)
   if (!match) {
     return trimmed
   }
   const rhs = match[1].trim()
   if (!rhs) {
-    throw new ValidationSyntaxError("Enter an expression after 'y ='.")
+    const prefixExample = variable === 't' ? 'x(t) =' : 'y ='
+    throw new ValidationSyntaxError(
+      `Enter an expression after '${prefixExample}'.`,
+    )
   }
   return rhs
 }
 
-function tokenizeExpression(input: string): Token[] {
+function tokenizeExpression(
+  input: string,
+  variable: ExpressionVariable,
+): Token[] {
   const tokens: Token[] = []
   let index = 0
 
@@ -59,8 +74,12 @@ function tokenizeExpression(input: string): Token[] {
     }
 
     if (ch === '=') {
+      const allowedPrefix =
+        variable === 't'
+          ? "'x(t) =', 'y(t) =', 'x =', or 'y ='"
+          : "'y ='"
       throw new ValidationSyntaxError(
-        "Unexpected '='. Only an optional leading 'y =' is supported.",
+        `Unexpected '='. Only an optional leading ${allowedPrefix} is supported.`,
       )
     }
 
@@ -169,12 +188,12 @@ function tokenizeExpression(input: string): Token[] {
       // Handle implicit multiplication written without spaces like 2x? (Number handled above)
       // Validate identifier against backend's supported vocabulary
       if (
-        ident !== 'x' &&
+        ident !== variable &&
         !SUPPORTED_CONSTANTS.has(ident) &&
         !SUPPORTED_FUNCTIONS.has(ident)
       ) {
         throw new ValidationSyntaxError(
-          `Unknown identifier "${ident}". Use variable x, constants (pi, e), or supported functions.`,
+          `Unknown identifier "${ident}". Use variable ${variable}, constants (pi, e), or supported functions.`,
         )
       }
 
@@ -189,7 +208,10 @@ function tokenizeExpression(input: string): Token[] {
   return tokens
 }
 
-function insertImplicitMultiplication(tokens: Token[]): Token[] {
+function insertImplicitMultiplication(
+  tokens: Token[],
+  variable: ExpressionVariable,
+): Token[] {
   const expanded: Token[] = []
 
   for (let i = 0; i < tokens.length; i += 1) {
@@ -202,26 +224,26 @@ function insertImplicitMultiplication(tokens: Token[]): Token[] {
     }
 
     // Matches backend's add_implicit_multiplication:
-    // 1) (\d)(?=x\b) -> digit-ending number followed by x
-    // 2) (\d|x|\))(?=\() -> digit-ending number, x, or ) followed by (
-    // 3) \)(?=x\b) -> ) followed by x
+    // 1) (\d)(?=<var>\b) -> digit-ending number followed by variable
+    // 2) (\d|\b<var>|\))(?=\() -> digit-ending number, variable, or ) followed by (
+    // 3) \)(?=<var>\b) -> ) followed by variable
     const endsWithDigit =
       current.type === 'number' && /\d$/.test(current.value)
-    const isNumberToX =
+    const isNumberToVar =
       endsWithDigit &&
       next.type === 'ident' &&
-      next.value === 'x'
+      next.value === variable
     const isOperandToLParen =
       (endsWithDigit ||
-        (current.type === 'ident' && current.value === 'x') ||
+        (current.type === 'ident' && current.value === variable) ||
         current.type === 'rparen') &&
       next.type === 'lparen'
-    const isRParenToX =
+    const isRParenToVar =
       current.type === 'rparen' &&
       next.type === 'ident' &&
-      next.value === 'x'
+      next.value === variable
 
-    if (isNumberToX || isOperandToLParen || isRParenToX) {
+    if (isNumberToVar || isOperandToLParen || isRParenToVar) {
       expanded.push({
         type: 'op',
         value: '*',
@@ -233,7 +255,7 @@ function insertImplicitMultiplication(tokens: Token[]): Token[] {
     if (
       current.type === 'number' &&
       !endsWithDigit &&
-      ((next.type === 'ident' && next.value === 'x') ||
+      ((next.type === 'ident' && next.value === variable) ||
         next.type === 'lparen')
     ) {
       const target = next.type === 'lparen' ? '(' : next.value
@@ -246,7 +268,7 @@ function insertImplicitMultiplication(tokens: Token[]): Token[] {
     if (
       current.type === 'number' &&
       next.type === 'ident' &&
-      next.value !== 'x'
+      next.value !== variable
     ) {
       throw new ValidationSyntaxError(
         `Use explicit '*' between "${current.value}" and "${next.value}" (e.g. ${current.value}*${next.value}).`,
@@ -256,7 +278,7 @@ function insertImplicitMultiplication(tokens: Token[]): Token[] {
     if (
       current.type === 'rparen' &&
       (next.type === 'number' ||
-        (next.type === 'ident' && next.value !== 'x'))
+        (next.type === 'ident' && next.value !== variable))
     ) {
       throw new ValidationSyntaxError(
         `Use explicit '*' after ')' before "${next.value}".`,
@@ -279,10 +301,12 @@ function insertImplicitMultiplication(tokens: Token[]): Token[] {
 
 class ExpressionParser {
   private readonly tokens: Token[]
+  private readonly variable: ExpressionVariable
   private cursor = 0
 
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], variable: ExpressionVariable) {
     this.tokens = tokens
+    this.variable = variable
   }
 
   private peek(): Token {
@@ -368,7 +392,7 @@ class ExpressionParser {
       if (SUPPORTED_FUNCTIONS.has(token.value)) {
         if (this.peek().type !== 'lparen') {
           throw new ValidationSyntaxError(
-            `Function "${token.value}" must be followed by parentheses, e.g. ${token.value}(x).`,
+            `Function "${token.value}" must be followed by parentheses, e.g. ${token.value}(${this.variable}).`,
           )
         }
         this.consume()
@@ -387,7 +411,10 @@ class ExpressionParser {
         return
       }
 
-      if (token.value === 'x' || SUPPORTED_CONSTANTS.has(token.value)) {
+      if (
+        token.value === this.variable ||
+        SUPPORTED_CONSTANTS.has(token.value)
+      ) {
         return
       }
     }
@@ -421,7 +448,10 @@ class ExpressionParser {
 
 export function validateExpressionSyntax(
   rawExpression: string,
+  options?: { variable?: ExpressionVariable },
 ): ExpressionValidationResult {
+  const variable: ExpressionVariable = options?.variable ?? 'x'
+
   if (!rawExpression.trim()) {
     return {
       status: 'empty',
@@ -430,10 +460,10 @@ export function validateExpressionSyntax(
   }
 
   try {
-    const normalized = stripOptionalLeadingAssignment(rawExpression)
-    const rawTokens = tokenizeExpression(normalized)
-    const tokens = insertImplicitMultiplication(rawTokens)
-    const parser = new ExpressionParser(tokens)
+    const normalized = stripOptionalLeadingAssignment(rawExpression, variable)
+    const rawTokens = tokenizeExpression(normalized, variable)
+    const tokens = insertImplicitMultiplication(rawTokens, variable)
+    const parser = new ExpressionParser(tokens, variable)
     parser.parse()
 
     return {

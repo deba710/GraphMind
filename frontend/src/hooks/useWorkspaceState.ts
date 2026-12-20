@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
 import type {
   BackendConnectionPhase,
+  GraphMode,
   GraphViewOptions,
   SamplingConfig,
 } from '../types/workspace'
+import { validateExpressionSyntax } from '../validation/expressionValidator'
 import { useEquations } from './useEquations'
 import { useGraphPlot } from './useGraphPlot'
 import { useIntervalState } from './useIntervalState'
+import { useParametricPlot } from './useParametricPlot'
 
 function getConnectionPhaseLabel(phase: BackendConnectionPhase): string | null {
   switch (phase) {
@@ -24,8 +27,27 @@ function getConnectionPhaseLabel(phase: BackendConnectionPhase): string | null {
 }
 
 export function useWorkspaceState() {
+  const [graphMode, setGraphMode] = useState<GraphMode>('cartesian')
   const equationState = useEquations()
   const intervalState = useIntervalState()
+
+  const [xExpression, setXExpression] = useState('')
+  const [yExpression, setYExpression] = useState('')
+  const tIntervalState = useIntervalState({
+    defaultMin: '-10',
+    defaultMax: '10',
+    minLabel: 't min',
+    maxLabel: 't max',
+  })
+
+  const xValidation = useMemo(
+    () => validateExpressionSyntax(xExpression, { variable: 't' }),
+    [xExpression],
+  )
+  const yValidation = useMemo(
+    () => validateExpressionSyntax(yExpression, { variable: 't' }),
+    [yExpression],
+  )
 
   const [sampling, setSampling] = useState<SamplingConfig>({
     points: 500,
@@ -44,6 +66,18 @@ export function useWorkspaceState() {
     interval: intervalState.displayInterval,
     isIntervalValid: intervalState.validation.isValid,
     sampling,
+    isActive: graphMode === 'cartesian',
+  })
+
+  const parametricPlot = useParametricPlot({
+    xExpression,
+    yExpression,
+    isXValid: xValidation.status === 'valid',
+    isYValid: yValidation.status === 'valid',
+    interval: tIntervalState.displayInterval,
+    isIntervalValid: tIntervalState.validation.isValid,
+    sampling,
+    isActive: graphMode === 'parametric',
   })
 
   const updateExpression = (id: string, expression: string) => {
@@ -58,6 +92,31 @@ export function useWorkspaceState() {
 
   const updateXMax = (value: string) => {
     intervalState.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateParametricX = (value: string) => {
+    setXExpression(value)
+    setValidationNotice(null)
+  }
+
+  const updateParametricY = (value: string) => {
+    setYExpression(value)
+    setValidationNotice(null)
+  }
+
+  const updateTMin = (value: string) => {
+    tIntervalState.updateXMinInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateTMax = (value: string) => {
+    tIntervalState.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const changeGraphMode = (nextMode: GraphMode) => {
+    setGraphMode(nextMode)
     setValidationNotice(null)
   }
 
@@ -84,11 +143,35 @@ export function useWorkspaceState() {
     equationState.resetEquations()
     intervalState.resetInterval()
     graphPlot.resetPlots()
+
+    setXExpression('')
+    setYExpression('')
+    tIntervalState.resetInterval()
+    parametricPlot.resetPlot()
+
     setSampling({ points: 500, adaptive: false })
     setValidationNotice(null)
   }
 
   const triggerGraph = () => {
+    if (graphMode === 'parametric') {
+      if (!tIntervalState.validation.isValid) {
+        setValidationNotice('Fix the t interval bounds before graphing')
+        return
+      }
+      if (xValidation.status === 'empty' || yValidation.status === 'empty') {
+        setValidationNotice('Enter both x(t) and y(t) expressions first')
+        return
+      }
+      if (xValidation.status === 'invalid' || yValidation.status === 'invalid') {
+        setValidationNotice('Fix parametric expression syntax errors before graphing')
+        return
+      }
+      setValidationNotice(null)
+      parametricPlot.plotNow()
+      return
+    }
+
     if (!intervalState.validation.isValid) {
       setValidationNotice('Fix the x interval bounds before graphing')
       return
@@ -109,13 +192,18 @@ export function useWorkspaceState() {
     graphPlot.plotNow()
   }
 
-  const isPlotting = useMemo(
+  const isCartesianPlotting = useMemo(
     () =>
       Object.values(graphPlot.plotStates).some(
         (state) => state.status === 'loading',
       ),
     [graphPlot.plotStates],
   )
+
+  const isPlotting =
+    graphMode === 'parametric'
+      ? parametricPlot.plotState.status === 'loading'
+      : isCartesianPlotting
 
   const plotSummary = useMemo(() => {
     let plottedVisibleCount = 0
@@ -147,13 +235,43 @@ export function useWorkspaceState() {
     }
   }, [equationState.equations, graphPlot.plotStates])
 
+  const activeConnectionPhase =
+    graphMode === 'parametric'
+      ? parametricPlot.connectionPhase
+      : graphPlot.connectionPhase
+
+  const activeHasRetryableError =
+    graphMode === 'parametric'
+      ? Boolean(
+          parametricPlot.plotState.status === 'error' &&
+            parametricPlot.plotState.retryable,
+        )
+      : plotSummary.hasRetryableError
+
   const statusMessage = useMemo(() => {
     if (validationNotice) return validationNotice
     if (isPlotting) {
       return (
-        getConnectionPhaseLabel(graphPlot.connectionPhase) ??
+        getConnectionPhaseLabel(activeConnectionPhase) ??
         'Calculating your graph...'
       )
+    }
+    if (graphMode === 'parametric') {
+      const pState = parametricPlot.plotState
+      if (pState.status === 'error' && pState.error) {
+        if (parametricPlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            pState.error ??
+            'Parametric graph request failed'
+          )
+        }
+        return pState.error
+      }
+      if (pState.status === 'success' && pState.data) {
+        return 'Plotted parametric curve'
+      }
+      return 'Ready'
     }
     if (plotSummary.errorCount > 0 && plotSummary.plottedVisibleCount === 0) {
       if (graphPlot.connectionPhase === 'temporary_failure') {
@@ -172,9 +290,28 @@ export function useWorkspaceState() {
       return `Plotted ${plotSummary.plottedVisibleCount} equation${plotSummary.plottedVisibleCount > 1 ? 's' : ''}`
     }
     return 'Ready'
-  }, [validationNotice, isPlotting, graphPlot.connectionPhase, plotSummary])
+  }, [
+    validationNotice,
+    isPlotting,
+    activeConnectionPhase,
+    graphMode,
+    parametricPlot.plotState,
+    parametricPlot.connectionPhase,
+    graphPlot.connectionPhase,
+    plotSummary,
+  ])
+
+  const retryPlot = () => {
+    if (graphMode === 'parametric') {
+      parametricPlot.plotNow()
+      return
+    }
+    graphPlot.plotNow()
+  }
 
   return {
+    graphMode,
+    setGraphMode: changeGraphMode,
     equations: equationState.equations,
     lastAddedId: equationState.lastAddedId,
     hasNonEmptyEquation: equationState.hasNonEmptyEquation,
@@ -185,13 +322,29 @@ export function useWorkspaceState() {
     },
     intervalValidation: intervalState.validation,
     displayInterval: intervalState.displayInterval,
+    parametric: {
+      xExpression,
+      yExpression,
+      xValidation,
+      yValidation,
+      tMinInput: tIntervalState.xMinInput,
+      tMaxInput: tIntervalState.xMaxInput,
+      tValidation: tIntervalState.validation,
+      displayTInterval: tIntervalState.displayInterval,
+      plotState: parametricPlot.plotState,
+      connectionPhase: parametricPlot.connectionPhase,
+      updateXExpression: updateParametricX,
+      updateYExpression: updateParametricY,
+      updateTMin,
+      updateTMax,
+    },
     sampling,
     viewOptions,
     isGraphExpanded,
     plotStates: graphPlot.plotStates,
-    connectionPhase: graphPlot.connectionPhase,
+    connectionPhase: activeConnectionPhase,
     isPlotting,
-    hasRetryableError: plotSummary.hasRetryableError,
+    hasRetryableError: activeHasRetryableError,
     statusMessage,
     updateExpression,
     toggleEquationVisibility: equationState.toggleVisibility,
@@ -206,6 +359,6 @@ export function useWorkspaceState() {
     toggleGraphExpanded,
     resetWorkspace,
     triggerGraph,
-    retryPlot: graphPlot.plotNow,
+    retryPlot,
   }
 }

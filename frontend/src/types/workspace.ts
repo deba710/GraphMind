@@ -1,4 +1,9 @@
-import type { GraphResponsePayload } from '../services/graphTypes'
+import type {
+  GraphResponsePayload,
+  ParametricResponsePayload,
+} from '../services/graphTypes'
+
+export type GraphMode = 'cartesian' | 'parametric'
 
 export interface EquationItem {
   id: string
@@ -35,6 +40,15 @@ export interface EquationPlotState {
   error: string | null
   retryable?: boolean
   plottedExpression: string | null
+}
+
+export interface ParametricPlotState {
+  status: EquationPlotStatus
+  data: ParametricResponsePayload | null
+  error: string | null
+  retryable?: boolean
+  plottedXExpression: string | null
+  plottedYExpression: string | null
 }
 
 export interface GraphInterval {
