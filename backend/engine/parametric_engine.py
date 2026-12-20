@@ -1003,17 +1003,32 @@ class ParametricEngine:
 
         try:
             shared_set = sp.Intersection(x_raw, y_raw)
-            return self.domain_analyzer.analyze_sympy_expression(
-                combined_eq,
-                shared_set,
-            )
-        except (SYMPY_SOLVER_ERRORS, RuntimeError) as error:
+            serialized_domain = self.domain_analyzer._serialize_set(shared_set)
+            boundaries = self.domain_analyzer._extract_boundaries(shared_set)
+            return {
+                "status": "success",
+                "equation": combined_eq,
+                "domain": serialized_domain,
+                "boundaries": boundaries,
+            }
+        except SYMPY_SOLVER_ERRORS as error:
             return {
                 "status": "unresolved",
                 "equation": combined_eq,
                 "domain": None,
                 "boundaries": [],
-                "reason": f"Shared domain intersection failed: {error}",
+                "reason": str(error),
+            }
+        except RuntimeError as error:
+            return {
+                "status": "unresolved",
+                "equation": combined_eq,
+                "domain": None,
+                "boundaries": [],
+                "reason": (
+                    f"Domain solver runtime error: "
+                    f"{type(error).__name__}: {error}"
+                ),
             }
 
     @staticmethod

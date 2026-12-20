@@ -754,3 +754,88 @@ def test_parametric_unexpected_exception_returns_safe_json_500(monkeypatch):
     body = response.json()
     assert body == {"detail": "Internal server error while processing parametric request"}
     assert "Simulated parametric failure" not in response.text
+
+
+def test_parametric_api_preserves_shared_parameter_domains():
+    # 1. x=1/t, y=t -> excludes 0
+    r_inv = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "1/t", "y_expression": "t", "t_min": -2, "t_max": 2, "samples": 10},
+    )
+    assert r_inv.status_code == 200
+    inv_shared = r_inv.json()["domain"]["shared_parameter_domain"]
+    assert inv_shared["status"] == "success"
+    assert inv_shared["domain"]["type"] == "union"
+    assert inv_shared["boundaries"] == [{"value": 0, "included": False}]
+
+    # 2. x=sqrt(t), y=t -> [0, oo)
+    r_sqrt = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "sqrt(t)", "y_expression": "t", "t_min": -1, "t_max": 4, "samples": 10},
+    )
+    assert r_sqrt.status_code == 200
+    sqrt_shared = r_sqrt.json()["domain"]["shared_parameter_domain"]
+    assert sqrt_shared["domain"] == {
+        "type": "interval",
+        "start": 0,
+        "end": "oo",
+        "left_included": True,
+        "right_included": False,
+    }
+    assert sqrt_shared["boundaries"] == [{"value": 0, "included": True}]
+
+    # 3. x=log(t), y=t -> (0, oo)
+    r_log = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "log(t)", "y_expression": "t", "t_min": -1, "t_max": 4, "samples": 10},
+    )
+    assert r_log.status_code == 200
+    log_shared = r_log.json()["domain"]["shared_parameter_domain"]
+    assert log_shared["domain"] == {
+        "type": "interval",
+        "start": 0,
+        "end": "oo",
+        "left_included": False,
+        "right_included": False,
+    }
+    assert log_shared["boundaries"] == [{"value": 0, "included": False}]
+
+    # 4. x=tan(t), y=t -> excludes tangent poles
+    r_tan = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "tan(t)", "y_expression": "t", "t_min": -4, "t_max": 4, "samples": 20},
+    )
+    assert r_tan.status_code == 200
+    tan_shared = r_tan.json()["domain"]["shared_parameter_domain"]
+    assert tan_shared["domain"]["type"] == "complement"
+    assert tan_shared["domain"]["base"] == {"type": "all_reals"}
+    assert tan_shared["boundaries"] == []
+
+    # 5. x=sqrt(t), y=log(1-t) -> [0, 1)
+    r_bounded = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "sqrt(t)", "y_expression": "log(1-t)", "t_min": -1, "t_max": 2, "samples": 10},
+    )
+    assert r_bounded.status_code == 200
+    bounded_shared = r_bounded.json()["domain"]["shared_parameter_domain"]
+    assert bounded_shared["domain"] == {
+        "type": "interval",
+        "start": 0,
+        "end": 1,
+        "left_included": True,
+        "right_included": False,
+    }
+    assert bounded_shared["boundaries"] == [
+        {"value": 0, "included": True},
+        {"value": 1, "included": False},
+    ]
+
+    # 6. x=cos(t), y=sin(t) -> all_reals
+    r_trig = client.post(
+        "/api/v1/parametric",
+        json={"x_expression": "cos(t)", "y_expression": "sin(t)", "t_min": 0, "t_max": 6.28, "samples": 10},
+    )
+    assert r_trig.status_code == 200
+    trig_shared = r_trig.json()["domain"]["shared_parameter_domain"]
+    assert trig_shared["domain"] == {"type": "all_reals"}
+    assert trig_shared["boundaries"] == []
