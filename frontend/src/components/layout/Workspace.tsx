@@ -121,8 +121,10 @@ export function Workspace({
       <section className="graph-panel" aria-label="Graph workspace">
         <GraphWorkspace
           theme={theme}
+          graphMode={graphMode}
           equations={equations}
           plotStates={plotStates}
+          parametric={parametric}
           connectionPhase={connectionPhase}
           isPlotting={isPlotting}
           hasRetryableError={hasRetryableError}
@@ -140,9 +142,12 @@ export function Workspace({
 
       <aside className="right-panel" aria-label="Mathematical analysis">
         <AnalysisPanel
+          graphMode={graphMode}
           hasExpression={hasNonEmptyEquation}
           equations={equations}
           plotStates={plotStates}
+          parametric={parametric}
+          sampling={sampling}
         />
       </aside>
     </main>

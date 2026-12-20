@@ -9,7 +9,13 @@ import type {
   ParametricPlotState,
   SamplingConfig,
 } from '../types/workspace'
-import { clearStaleParametricError } from '../utils/parametricState'
+import {
+  clearStaleParametricError,
+  INITIAL_PARAMETRIC_PLOT_STATE,
+  transitionParametricFailure,
+  transitionParametricLoading,
+  transitionParametricSuccess,
+} from '../utils/parametricState'
 
 interface UseParametricPlotParams {
   xExpression: string
@@ -24,15 +30,6 @@ interface UseParametricPlotParams {
 
 const AUTO_REPLOT_DEBOUNCE_MS = 400
 
-const INITIAL_PARAMETRIC_STATE: ParametricPlotState = {
-  status: 'idle',
-  data: null,
-  error: null,
-  retryable: false,
-  plottedXExpression: null,
-  plottedYExpression: null,
-}
-
 export function useParametricPlot({
   xExpression,
   yExpression,
@@ -44,7 +41,7 @@ export function useParametricPlot({
   isActive = true,
 }: UseParametricPlotParams) {
   const [plotState, setPlotState] = useState<ParametricPlotState>(
-    INITIAL_PARAMETRIC_STATE,
+    INITIAL_PARAMETRIC_PLOT_STATE,
   )
   const [hasPlottedOnce, setHasPlottedOnce] = useState(false)
   const [connectionPhase, setConnectionPhase] =
@@ -143,7 +140,7 @@ export function useParametricPlot({
       const trimmedY = targetY.trim()
       if (!trimmedX || !trimmedY) {
         lastExecutedSignatureRef.current = null
-        setPlotState(INITIAL_PARAMETRIC_STATE)
+        setPlotState(INITIAL_PARAMETRIC_PLOT_STATE)
         setConnectionPhase('idle')
         return
       }
@@ -157,14 +154,7 @@ export function useParametricPlot({
         isBackendWarmRef.current ? 'processing' : 'connecting',
       )
 
-      setPlotState((prev) => ({
-        status: 'loading',
-        data: prev.data,
-        error: null,
-        retryable: false,
-        plottedXExpression: prev.plottedXExpression,
-        plottedYExpression: prev.plottedYExpression,
-      }))
+      setPlotState(transitionParametricLoading)
 
       try {
         const data = await fetchParametricGraph(
@@ -199,14 +189,9 @@ export function useParametricPlot({
 
         isBackendWarmRef.current = true
         setConnectionPhase('success')
-        setPlotState({
-          status: 'success',
-          data,
-          error: null,
-          retryable: false,
-          plottedXExpression: trimmedX,
-          plottedYExpression: trimmedY,
-        })
+        setPlotState(
+          transitionParametricSuccess(data, trimmedX, trimmedY, targetSampling),
+        )
       } catch (error) {
         if (
           (error instanceof DOMException && error.name === 'AbortError') ||
@@ -224,14 +209,9 @@ export function useParametricPlot({
             : 'Failed to evaluate parametric equations.'
 
         setConnectionPhase(retryable ? 'temporary_failure' : 'error')
-        setPlotState({
-          status: 'error',
-          data: null,
-          error: message,
-          retryable,
-          plottedXExpression: null,
-          plottedYExpression: null,
-        })
+        setPlotState((prev) =>
+          transitionParametricFailure(prev, message, retryable),
+        )
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null
@@ -264,7 +244,7 @@ export function useParametricPlot({
     cancelPendingRequests()
     setHasPlottedOnce(false)
     setConnectionPhase('idle')
-    setPlotState(INITIAL_PARAMETRIC_STATE)
+    setPlotState(INITIAL_PARAMETRIC_PLOT_STATE)
   }, [cancelPendingRequests])
 
   useEffect(() => {

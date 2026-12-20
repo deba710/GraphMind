@@ -49,6 +49,7 @@ export interface ParametricPlotState {
   retryable?: boolean
   plottedXExpression: string | null
   plottedYExpression: string | null
+  plottedSampling: SamplingConfig | null
 }
 
 export interface GraphInterval {

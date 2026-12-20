@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowRightLeft,
   ChevronDown,
@@ -7,27 +8,45 @@ import {
   GitCommitHorizontal,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { EquationPlotState, ValidatedEquation } from '../../types/workspace'
+import type {
+  EquationPlotState,
+  GraphMode,
+  SamplingConfig,
+  ValidatedEquation,
+} from '../../types/workspace'
 import {
   formatDiscontinuityAnalysisStatus,
   formatDiscontinuityDetail,
   formatDomainBoundary,
   formatDomainResult,
   formatNumericValue,
+  formatParametricCoordinateSummary,
+  formatParametricDiscontinuity,
+  formatParametricDomains,
+  formatParametricSamplingMetadata,
 } from '../../utils/analysisFormat'
+import { isParametricAnalysisStale } from '../../utils/parametricState'
+import type { ParametricInputProps } from '../equation/EquationPanel'
 import { AnalysisSection } from './AnalysisSection'
 
 interface AnalysisPanelProps {
+  graphMode?: GraphMode
   hasExpression: boolean
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
+  parametric?: ParametricInputProps
+  sampling?: SamplingConfig
 }
 
 export function AnalysisPanel({
+  graphMode = 'cartesian',
   hasExpression,
   equations,
   plotStates,
+  parametric,
+  sampling,
 }: AnalysisPanelProps) {
+  const isParametric = graphMode === 'parametric' && Boolean(parametric)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const [selectedEquationId, setSelectedEquationId] = useState<string | null>(
     null,
@@ -121,7 +140,99 @@ export function AnalysisPanel({
     }
   }, [activeData])
 
+  const parametricPlotState = parametric?.plotState
+  const parametricXTrimmed = parametric?.xExpression.trim() ?? ''
+  const parametricYTrimmed = parametric?.yExpression.trim() ?? ''
+  const hasParametricExpression = Boolean(
+    parametricXTrimmed && parametricYTrimmed,
+  )
+
+  const isParametricStale = useMemo(() => {
+    if (!isParametric || !parametric) {
+      return false
+    }
+    return isParametricAnalysisStale({
+      plotState: parametricPlotState,
+      xExpression: parametric.xExpression,
+      yExpression: parametric.yExpression,
+      tInterval: parametric.displayTInterval,
+      isTIntervalValid: parametric.tValidation.isValid,
+      sampling,
+    })
+  }, [isParametric, parametric, parametricPlotState, sampling])
+
+  const activeParametricData =
+    isParametric &&
+    parametricPlotState?.status === 'success' &&
+    parametricPlotState.data &&
+    !isParametricStale
+      ? parametricPlotState.data
+      : null
+
+  const parametricDomains = useMemo(
+    () =>
+      activeParametricData
+        ? formatParametricDomains(activeParametricData.domain)
+        : null,
+    [activeParametricData],
+  )
+
+  const parametricCompleteness = useMemo(
+    () =>
+      activeParametricData
+        ? formatDiscontinuityAnalysisStatus(
+            activeParametricData.t_discontinuity_analysis,
+          )
+        : null,
+    [activeParametricData],
+  )
+
+  const parametricSampling = useMemo(
+    () =>
+      activeParametricData
+        ? formatParametricSamplingMetadata(
+            activeParametricData.sampling_metadata,
+          )
+        : null,
+    [activeParametricData],
+  )
+
+  const parametricCoordSummary = useMemo(
+    () =>
+      activeParametricData
+        ? formatParametricCoordinateSummary(activeParametricData)
+        : null,
+    [activeParametricData],
+  )
+
   const statusBadge = useMemo(() => {
+    if (isParametric) {
+      if (!hasParametricExpression) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (parametricPlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (parametricPlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isParametricStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (activeParametricData && parametricDomains) {
+        if (
+          (parametricCompleteness && !parametricCompleteness.isComplete) ||
+          (parametricSampling && !parametricSampling.isComplete) ||
+          parametricDomains.shared.isUnresolved ||
+          parametricDomains.xComponent.isUnresolved ||
+          parametricDomains.yComponent.isUnresolved
+        ) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
     if (!hasExpression || !activeEquation) {
       return { label: 'Waiting', variant: 'neutral' as const }
     }
@@ -145,6 +256,14 @@ export function AnalysisPanel({
     }
     return { label: 'Standby', variant: 'neutral' as const }
   }, [
+    isParametric,
+    hasParametricExpression,
+    parametricPlotState?.status,
+    isParametricStale,
+    activeParametricData,
+    parametricDomains,
+    parametricCompleteness,
+    parametricSampling,
     hasExpression,
     activeEquation,
     activePlotState?.status,
@@ -155,6 +274,25 @@ export function AnalysisPanel({
   ])
 
   const unavailableMessage = useMemo(() => {
+    if (isParametric) {
+      if (!hasParametricExpression) {
+        return null
+      }
+      if (parametricPlotState?.status === 'loading') {
+        return 'Evaluating parametric curve and running parameter-domain analysis...'
+      }
+      if (parametricPlotState?.status === 'error') {
+        const errorText =
+          parametricPlotState.error ?? 'Parametric evaluation failed.'
+        return parametricPlotState.data
+          ? `${errorText} Showing the last successful graph.`
+          : errorText
+      }
+      if (isParametricStale) {
+        return 'Parametric inputs changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
     if (!hasExpression || !activeEquation) {
       return null
     }
@@ -168,7 +306,21 @@ export function AnalysisPanel({
       return 'Expression changed since the last graph. Select Graph to refresh analysis.'
     }
     return null
-  }, [hasExpression, activeEquation, activePlotState, isStale])
+  }, [
+    isParametric,
+    hasParametricExpression,
+    parametricPlotState,
+    isParametricStale,
+    hasExpression,
+    activeEquation,
+    activePlotState,
+    isStale,
+  ])
+
+  const activeErrorNotice = isParametric
+    ? parametricPlotState?.status === 'error'
+    : activePlotState?.status === 'error'
+  const activeWarnNotice = isParametric ? isParametricStale : isStale
 
   return (
     <div className="panel-content analysis-panel">
@@ -202,7 +354,7 @@ export function AnalysisPanel({
         </div>
       </div>
 
-      {nonEmptyEquations.length > 1 && (
+      {!isParametric && nonEmptyEquations.length > 1 && (
         <div
           className="analysis-equation-tabs"
           role="tablist"
@@ -235,13 +387,13 @@ export function AnalysisPanel({
       {unavailableMessage && (
         <div
           className={`analysis-notice ${
-            activePlotState?.status === 'error'
+            activeErrorNotice
               ? 'analysis-notice--error'
-              : isStale
+              : activeWarnNotice
                 ? 'analysis-notice--warn'
                 : ''
           }`}
-          role={activePlotState?.status === 'error' ? 'alert' : 'status'}
+          role={activeErrorNotice ? 'alert' : 'status'}
         >
           <span>{unavailableMessage}</span>
         </div>
@@ -250,6 +402,238 @@ export function AnalysisPanel({
       <div
         className={`analysis-sections-grid ${isMobileExpanded ? '' : 'analysis-sections-grid--mobile-collapsed'}`}
       >
+        {isParametric ? (
+          <>
+            <AnalysisSection
+              title="Parameter Domains"
+              icon={<Compass size={14} />}
+              emptyLabel="Shared, x(t), and y(t) parameter domains will appear here."
+            >
+              {activeParametricData && parametricDomains ? (
+                <div className="analysis-card-stack">
+                  {[
+                    { key: 'shared', label: 'Shared t', item: parametricDomains.shared },
+                    { key: 'x', label: 'x(t)', item: parametricDomains.xComponent },
+                    { key: 'y', label: 'y(t)', item: parametricDomains.yComponent },
+                  ].map(({ key, label, item }) => (
+                    <div key={key} className="analysis-card-stack">
+                      <div
+                        className={`analysis-value-box ${item.isUnresolved ? 'analysis-value-box--warn' : ''}`}
+                      >
+                        <div className="analysis-list-row">
+                          <span className="analysis-subnote">{label}</span>
+                          <span className="analysis-mono-value">{item.summary}</span>
+                        </div>
+                        {item.reason && (
+                          <p className="analysis-subnote">{item.reason}</p>
+                        )}
+                      </div>
+                      {item.boundaries.length > 0 && (
+                        <ul
+                          className="analysis-list"
+                          aria-label={`${label} domain boundaries`}
+                        >
+                          {item.boundaries.map((boundary, index) => (
+                            <li
+                              key={`${key}-${boundary.label}-${index}`}
+                              className="analysis-list-item"
+                            >
+                              <span className="analysis-mono-value">
+                                {boundary.tLabel}
+                              </span>
+                              <span
+                                className={`analysis-tag ${
+                                  boundary.isUnresolved
+                                    ? 'analysis-tag--warn'
+                                    : boundary.inclusionLabel === 'included'
+                                      ? 'analysis-tag--ok'
+                                      : 'analysis-tag--muted'
+                                }`}
+                              >
+                                {boundary.inclusionLabel}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Parameter Discontinuities"
+              icon={<GitCommitHorizontal size={14} />}
+              emptyLabel="Parameter singularities, excluded boundaries, and uncertain brackets will appear here."
+            >
+              {activeParametricData && parametricCompleteness ? (
+                <div className="analysis-card-stack">
+                  {!parametricCompleteness.isComplete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {parametricCompleteness.label}
+                        </div>
+                        {parametricCompleteness.reason && (
+                          <div className="analysis-subnote">
+                            {parametricCompleteness.reason}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {activeParametricData.t_discontinuities.length === 0 ? (
+                    <div className="analysis-empty">
+                      <span>
+                        {parametricCompleteness.isComplete
+                          ? 'No parameter discontinuities detected on this interval.'
+                          : 'No parameter discontinuities confirmed before search stopped.'}
+                      </span>
+                    </div>
+                  ) : (
+                    <ul
+                      className="analysis-list"
+                      aria-label="Parameter discontinuities"
+                    >
+                      {activeParametricData.t_discontinuities.map(
+                        (item, index) => {
+                          const formatted = formatParametricDiscontinuity(item)
+                          return (
+                            <li
+                              key={`${item.t}-${item.component}-${item.kind}-${index}`}
+                              className="analysis-list-item analysis-list-item--stacked"
+                            >
+                              <div className="analysis-list-row">
+                                <span className="analysis-mono-value">
+                                  {formatted.tLabel} ({formatted.componentLabel})
+                                </span>
+                                <span
+                                  className={`analysis-tag ${
+                                    item.kind === 'uncertain'
+                                      ? 'analysis-tag--warn'
+                                      : 'analysis-tag--accent'
+                                  }`}
+                                >
+                                  {formatted.kindLabel}
+                                </span>
+                              </div>
+                              <span className="analysis-subnote">
+                                Source: {formatted.source}
+                                {formatted.bracketLabel
+                                  ? ` · Bracket ${formatted.bracketLabel}`
+                                  : ''}
+                              </span>
+                            </li>
+                          )
+                        },
+                      )}
+                    </ul>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Sampling & Budget"
+              icon={<Activity size={14} />}
+              emptyLabel="Adaptive sampling, evaluation budget, and stop reasons will appear here."
+            >
+              {activeParametricData && parametricSampling ? (
+                <div className="analysis-card-stack">
+                  <dl className="analysis-kv-grid">
+                    <div className="analysis-kv-row">
+                      <dt>Method</dt>
+                      <dd className="analysis-mono-value">
+                        {parametricSampling.methodLabel} (
+                        {parametricSampling.completenessLabel})
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Evaluations</dt>
+                      <dd className="analysis-mono-value">
+                        {parametricSampling.evaluationsLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Coordinates</dt>
+                      <dd className="analysis-mono-value">
+                        {parametricSampling.coordinatesLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Max depth</dt>
+                      <dd className="analysis-mono-value">
+                        {parametricSampling.depthLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Budget exhausted</dt>
+                      <dd className="analysis-mono-value">
+                        {parametricSampling.budgetExhausted ? 'Yes' : 'No'}
+                      </dd>
+                    </div>
+                  </dl>
+                  {parametricSampling.stopReasons.length > 0 && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">Stop reasons</div>
+                        <div className="analysis-subnote">
+                          {parametricSampling.stopReasons.join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Coordinates"
+              icon={<Crosshair size={14} />}
+              emptyLabel="Sampled parametric coordinate summary will appear after graphing."
+            >
+              {parametricCoordSummary ? (
+                <dl className="analysis-kv-grid">
+                  <div className="analysis-kv-row">
+                    <dt>Samples</dt>
+                    <dd className="analysis-mono-value">
+                      {parametricCoordSummary.totalPoints}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>t interval</dt>
+                    <dd className="analysis-mono-value">
+                      {parametricCoordSummary.tIntervalLabel}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>Defined / Undefined</dt>
+                    <dd className="analysis-mono-value">
+                      {parametricCoordSummary.definedCount} /{' '}
+                      {parametricCoordSummary.undefinedCount}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>Sampled x range</dt>
+                    <dd className="analysis-mono-value">
+                      {parametricCoordSummary.xRangeLabel}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>Sampled y range</dt>
+                    <dd className="analysis-mono-value">
+                      {parametricCoordSummary.yRangeLabel}
+                    </dd>
+                  </div>
+                </dl>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : (
+          <>
         <AnalysisSection
           title="Domain"
           icon={<Compass size={14} />}
@@ -441,6 +825,8 @@ export function AnalysisPanel({
             </dl>
           ) : undefined}
         </AnalysisSection>
+          </>
+        )}
       </div>
     </div>
   )

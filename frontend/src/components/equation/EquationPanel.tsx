@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type {
   EquationPlotState,
   ExpressionValidationResult,
+  GraphInterval,
   GraphMode,
   IntervalInputState,
   IntervalValidationResult,
@@ -22,6 +23,7 @@ export interface ParametricInputProps {
   tMinInput: string
   tMaxInput: string
   tValidation: IntervalValidationResult
+  displayTInterval: GraphInterval
   plotState: ParametricPlotState
   onChangeXExpression: (value: string) => void
   onChangeYExpression: (value: string) => void

@@ -36,6 +36,7 @@ function App() {
           tMinInput: workspace.parametric.tMinInput,
           tMaxInput: workspace.parametric.tMaxInput,
           tValidation: workspace.parametric.tValidation,
+          displayTInterval: workspace.parametric.displayTInterval,
           plotState: workspace.parametric.plotState,
           onChangeXExpression: workspace.parametric.updateXExpression,
           onChangeYExpression: workspace.parametric.updateYExpression,

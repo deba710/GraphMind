@@ -14,18 +14,22 @@ import type {
   BackendConnectionPhase,
   EquationPlotState,
   GraphInterval,
+  GraphMode,
   GraphViewOptions,
   SamplingConfig,
   ValidatedEquation,
 } from '../../types/workspace'
 import {
   buildDiscontinuityShapes,
+  buildParametricPlotlyTraces,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
   computeInitialYRange,
+  computeParametricViewportRanges,
 } from '../../utils/plotlyTransform'
 import { MathText } from '../common/MathText'
+import type { ParametricInputProps } from '../equation/EquationPanel'
 import {
   PlotlyCanvas,
   type PlotlyCanvasHandle,
@@ -34,8 +38,10 @@ import {
 
 interface GraphWorkspaceProps {
   theme: Theme
+  graphMode?: GraphMode
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
+  parametric?: ParametricInputProps
   connectionPhase: BackendConnectionPhase
   isPlotting: boolean
   hasRetryableError: boolean
@@ -79,8 +85,10 @@ function getLoadingPillText(phase: BackendConnectionPhase): string {
 
 export function GraphWorkspace({
   theme,
+  graphMode = 'cartesian',
   equations,
   plotStates,
+  parametric,
   connectionPhase,
   isPlotting,
   hasRetryableError,
@@ -94,6 +102,7 @@ export function GraphWorkspace({
   onToggleExpand,
   onRetry,
 }: GraphWorkspaceProps) {
+  const isParametric = graphMode === 'parametric' && Boolean(parametric)
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
   const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
@@ -120,74 +129,110 @@ export function GraphWorkspace({
     setViewport(nextViewport)
   }, [])
 
-  const traces = useMemo(
-    () => buildPlotlyTraces(equations, plotStates),
-    [equations, plotStates],
-  )
+  const parametricPlotState = parametric?.plotState
+  const parametricData = isParametric ? parametricPlotState?.data ?? null : null
+
+  const traces = useMemo(() => {
+    if (isParametric) {
+      return parametricData ? buildParametricPlotlyTraces(parametricData) : []
+    }
+    return buildPlotlyTraces(equations, plotStates)
+  }, [isParametric, parametricData, equations, plotStates])
 
   const visibleResponses = useMemo(
     () =>
-      equations
-        .filter((eq) => eq.visible)
-        .map((eq) => plotStates[eq.id]?.data)
-        .filter((data): data is NonNullable<typeof data> => Boolean(data)),
-    [equations, plotStates],
+      isParametric
+        ? []
+        : equations
+            .filter((eq) => eq.visible)
+            .map((eq) => plotStates[eq.id]?.data)
+            .filter((data): data is NonNullable<typeof data> => Boolean(data)),
+    [isParametric, equations, plotStates],
   )
 
   const hasHiddenPlottedEquations = useMemo(
     () =>
+      !isParametric &&
       equations.some(
         (eq) => !eq.visible && plotStates[eq.id]?.status === 'success',
       ),
-    [equations, plotStates],
+    [isParametric, equations, plotStates],
   )
 
-  const plotErrors = useMemo(
+  const plotErrors = useMemo(() => {
+    if (isParametric) {
+      const err =
+        parametricPlotState?.status === 'error'
+          ? parametricPlotState.error
+          : null
+      return err ? [{ id: 'parametric', index: 1, error: err }] : []
+    }
+    return equations
+      .map((eq, index) => ({
+        id: eq.id,
+        index: index + 1,
+        error: plotStates[eq.id]?.error ?? null,
+      }))
+      .filter(
+        (item): item is { id: string; index: number; error: string } =>
+          Boolean(item.error),
+      )
+  }, [isParametric, parametricPlotState, equations, plotStates])
+
+  const parametricRanges = useMemo(
     () =>
-      equations
-        .map((eq, index) => ({
-          id: eq.id,
-          index: index + 1,
-          error: plotStates[eq.id]?.error ?? null,
-        }))
-        .filter(
-          (item): item is { id: string; index: number; error: string } =>
-            Boolean(item.error),
-        ),
-    [equations, plotStates],
+      isParametric ? computeParametricViewportRanges(parametricData) : null,
+    [isParametric, parametricData],
   )
 
   const defaultXRange = useMemo<[number, number]>(
-    () => [interval.xMin, interval.xMax],
-    [interval.xMin, interval.xMax],
+    () =>
+      isParametric && parametricRanges
+        ? parametricRanges.xRange
+        : [interval.xMin, interval.xMax],
+    [isParametric, parametricRanges, interval.xMin, interval.xMax],
   )
 
   const defaultYRange = useMemo<[number, number]>(
-    () => computeInitialYRange(visibleResponses),
-    [visibleResponses],
+    () =>
+      isParametric && parametricRanges
+        ? parametricRanges.yRange
+        : computeInitialYRange(visibleResponses),
+    [isParametric, parametricRanges, visibleResponses],
   )
 
   const discontinuityShapes = useMemo(
-    () => buildDiscontinuityShapes(equations, plotStates),
-    [equations, plotStates],
+    () => (isParametric ? [] : buildDiscontinuityShapes(equations, plotStates)),
+    [isParametric, equations, plotStates],
   )
+
+  const activeTInterval = parametric?.displayTInterval ?? interval
+  const uiRevision = isParametric
+    ? `parametric:${activeTInterval.xMin}:${activeTInterval.xMax}`
+    : `cartesian:${interval.xMin}:${interval.xMax}`
 
   const plotlyLayout = useMemo(
     () =>
       buildPlotlyLayout({
         theme,
         interval,
+        xRange: isParametric ? defaultXRange : undefined,
         yRange: defaultYRange,
         viewOptions,
         compact: isCompactCanvas,
+        uiRevision,
         shapes: discontinuityShapes,
+        equalAspectRatio: isParametric,
       }),
     [
       theme,
       interval,
+      isParametric,
+      defaultXRange,
       defaultYRange,
       viewOptions,
       isCompactCanvas,
+      uiRevision,
       discontinuityShapes,
     ],
   )
@@ -196,25 +241,52 @@ export function GraphWorkspace({
 
   const hasActivePlot = traces.length > 0
 
+  const emptyGridInterval = isParametric ? { xMin: -10, xMax: 10 } : interval
+  const activeIntervalValid = isParametric
+    ? Boolean(parametric?.tValidation.isValid)
+    : isIntervalValid
+  const activeHasExpression = isParametric
+    ? Boolean(
+        parametric?.xExpression.trim() && parametric?.yExpression.trim(),
+      )
+    : hasExpression
+
   const xTicks = useMemo(() => {
-    if (!isIntervalValid) return [-10, -5, 0, 5, 10]
-    const span = interval.xMax - interval.xMin
-    return [0, 0.25, 0.5, 0.75, 1].map((t) => interval.xMin + span * t)
-  }, [interval.xMin, interval.xMax, isIntervalValid])
+    if (!isParametric && !isIntervalValid) return [-10, -5, 0, 5, 10]
+    const span = emptyGridInterval.xMax - emptyGridInterval.xMin
+    return [0, 0.25, 0.5, 0.75, 1].map(
+      (t) => emptyGridInterval.xMin + span * t,
+    )
+  }, [
+    isParametric,
+    isIntervalValid,
+    emptyGridInterval.xMin,
+    emptyGridInterval.xMax,
+  ])
 
   const yTicks = [10, 5, 0, -5, -10]
 
   const xAxisZeroPercent = useMemo(() => {
-    if (!isIntervalValid) return 50
-    if (interval.xMin <= 0 && interval.xMax >= 0) {
-      return ((0 - interval.xMin) / (interval.xMax - interval.xMin)) * 100
+    if (!isParametric && !isIntervalValid) return 50
+    if (emptyGridInterval.xMin <= 0 && emptyGridInterval.xMax >= 0) {
+      return (
+        ((0 - emptyGridInterval.xMin) /
+          (emptyGridInterval.xMax - emptyGridInterval.xMin)) *
+        100
+      )
     }
-    return interval.xMin > 0 ? 0 : 100
-  }, [interval.xMin, interval.xMax, isIntervalValid])
+    return emptyGridInterval.xMin > 0 ? 0 : 100
+  }, [
+    isParametric,
+    isIntervalValid,
+    emptyGridInterval.xMin,
+    emptyGridInterval.xMax,
+  ])
 
   const xAxisVisible =
     viewOptions.showAxes &&
-    (!isIntervalValid || (interval.xMin <= 0 && interval.xMax >= 0))
+    ((!isParametric && !isIntervalValid) ||
+      (emptyGridInterval.xMin <= 0 && emptyGridInterval.xMax >= 0))
 
   const activeXRange = hasActivePlot && viewport ? viewport.xRange : defaultXRange
   const activeYRange = hasActivePlot && viewport ? viewport.yRange : defaultYRange
@@ -223,7 +295,9 @@ export function GraphWorkspace({
     <div className="graph-container">
       <div className="graph-toolbar">
         <div>
-          <p className="eyebrow">Cartesian workspace</p>
+          <p className="eyebrow">
+            {isParametric ? 'Parametric workspace' : 'Cartesian workspace'}
+          </p>
           <h2>Graph</h2>
         </div>
 
@@ -287,9 +361,13 @@ export function GraphWorkspace({
           ref={plotGridRef}
           className={`plot-grid ${!hasActivePlot && !viewOptions.showGrid ? 'plot-grid--no-grid' : ''} ${hasActivePlot ? 'plot-grid--interactive' : ''}`}
           aria-label={
-            hasActivePlot
-              ? 'Interactive Cartesian graph'
-              : 'Empty Cartesian graph canvas'
+            isParametric
+              ? hasActivePlot
+                ? 'Interactive parametric graph'
+                : 'Empty parametric graph canvas'
+              : hasActivePlot
+                ? 'Interactive Cartesian graph'
+                : 'Empty Cartesian graph canvas'
           }
         >
           <div
@@ -321,7 +399,9 @@ export function GraphWorkspace({
             <div className="graph-error-banner" role="alert">
               <AlertCircle size={14} className="error-banner-icon" />
               <span className="error-banner-text">
-                Eq {plotErrors[0].index}: {plotErrors[0].error}
+                {isParametric
+                  ? plotErrors[0].error
+                  : `Eq ${plotErrors[0].index}: ${plotErrors[0].error}`}
               </span>
               {hasRetryableError && !isPlotting && (
                 <button
@@ -403,9 +483,11 @@ export function GraphWorkspace({
                       : 'Calculating your graph'
                   : hasHiddenPlottedEquations
                     ? 'All plotted equations are hidden'
-                    : hasExpression
+                    : activeHasExpression
                       ? 'Ready to graph'
-                      : 'Begin with an equation'}
+                      : isParametric
+                        ? 'Begin with parametric equations'
+                        : 'Begin with an equation'}
               </h3>
               <p>
                 {isPlotting
@@ -414,9 +496,11 @@ export function GraphWorkspace({
                     : 'Fetching coordinates and discontinuity analysis from the mathematical engine.'
                   : hasHiddenPlottedEquations
                     ? 'Toggle equation visibility on the left panel to display a curve.'
-                    : hasExpression
+                    : activeHasExpression
                       ? 'Select Graph or press Enter to evaluate and plot your equation.'
-                      : 'Enter an expression and select Graph to create and analyze your plot.'}
+                      : isParametric
+                        ? 'Enter x(t) and y(t) expressions and select Graph to plot the curve.'
+                        : 'Enter an expression and select Graph to create and analyze your plot.'}
               </p>
             </div>
           )}
@@ -432,11 +516,26 @@ export function GraphWorkspace({
           <span>{statusMessage}</span>
         </span>
         <span className="status-divider" />
+        {isParametric && (
+          <>
+            <span>
+              t:{' '}
+              {activeIntervalValid
+                ? `${formatRangeValue(activeTInterval.xMin)} to ${formatRangeValue(activeTInterval.xMax)}`
+                : 'invalid'}
+            </span>
+            <span className="status-divider" />
+          </>
+        )}
         <span>
           x:{' '}
-          {isIntervalValid
-            ? `${formatRangeValue(activeXRange[0])} to ${formatRangeValue(activeXRange[1])}`
-            : 'invalid'}
+          {isParametric
+            ? hasActivePlot
+              ? `${formatRangeValue(activeXRange[0])} to ${formatRangeValue(activeXRange[1])}`
+              : '−10 to 10 (auto)'
+            : activeIntervalValid
+              ? `${formatRangeValue(activeXRange[0])} to ${formatRangeValue(activeXRange[1])}`
+              : 'invalid'}
         </span>
         <span className="status-divider" />
         <span>
