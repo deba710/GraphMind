@@ -93,5 +93,78 @@ describe('intervalValidator', () => {
     const result = validateIntervalInputs('5', '5')
     assert.equal(result.isValid, false)
     assert.ok(result.rangeError)
+    assert.equal(result.rangeError, 'x min must be strictly less than x max.')
+  })
+
+  it('supports custom t min and t max labels without breaking x defaults', () => {
+    const emptyBounds = validateIntervalInputs('', '', {
+      minLabel: 't min',
+      maxLabel: 't max',
+    })
+    assert.equal(emptyBounds.isValid, false)
+    assert.equal(emptyBounds.xMinError, 'Enter a value for t min.')
+    assert.equal(emptyBounds.xMaxError, 'Enter a value for t max.')
+
+    const badRange = validateIntervalInputs('4', '1', {
+      minLabel: 't min',
+      maxLabel: 't max',
+    })
+    assert.equal(badRange.isValid, false)
+    assert.equal(badRange.rangeError, 't min must be strictly less than t max.')
+  })
+})
+
+describe('parametric expressionValidator (variable: t)', () => {
+  const validParametricExpressions = [
+    't',
+    '3t',
+    't^2',
+    'cos(3t)',
+    'sqrt(t)',
+    'log(t)',
+    '2(t+1)',
+    't(t-1)',
+    '(t+1)t',
+    'x(t) = cos(t)',
+    'X(t) = cos(t)',
+    'y(t) = sin(t)',
+    'Y(t) = sin(t)',
+    'x = 2t',
+    'y = t^2 - 1',
+  ]
+
+  for (const expr of validParametricExpressions) {
+    it(`accepts parametric "${expr}"`, () => {
+      const result = validateExpressionSyntax(expr, { variable: 't' })
+      assert.equal(result.status, 'valid', result.message ?? '')
+    })
+  }
+
+  const invalidParametricExpressions = [
+    'x',
+    'x + 1',
+    '2x',
+    '2sin(t)',
+    'z^2',
+    'x(t) =',
+    'y(t) =',
+    'x(T) = cos(t)',
+    'y(T) = sin(t)',
+    'sqrt(x)',
+  ]
+
+  for (const expr of invalidParametricExpressions) {
+    it(`rejects parametric "${expr}"`, () => {
+      const result = validateExpressionSyntax(expr, { variable: 't' })
+      assert.equal(result.status, 'invalid')
+      assert.ok(result.message)
+    })
+  }
+
+  it('keeps Cartesian x default accepting y= prefixes and rejecting t or x(t)=', () => {
+    assert.equal(validateExpressionSyntax('y = 2x + 1').status, 'valid')
+    assert.equal(validateExpressionSyntax('Y = x^2').status, 'valid')
+    assert.equal(validateExpressionSyntax('t + 1').status, 'invalid')
+    assert.equal(validateExpressionSyntax('x(t) = t').status, 'invalid')
   })
 })

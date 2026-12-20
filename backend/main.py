@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
+from engine.parametric_engine import parametric_engine
 
 logger = logging.getLogger("graphmind.api")
 
@@ -56,6 +57,35 @@ class GraphRequest(BaseModel):
     def validate_interval_order(self) -> "GraphRequest":
         if self.x_min >= self.x_max:
             raise ValueError("x_min must be smaller than x_max")
+        return self
+
+
+class ParametricGraphRequest(BaseModel):
+    x_expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    y_expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    t_min: float = -10
+    t_max: float = 10
+    samples: int = Field(default=500, ge=2, le=10000)
+    adaptive: bool = False
+
+    @field_validator("x_expression", "y_expression")
+    @classmethod
+    def validate_expressions_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expression cannot be empty")
+        return value
+
+    @field_validator("t_min", "t_max")
+    @classmethod
+    def validate_finite_t_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Interval bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_t_interval_order(self) -> "ParametricGraphRequest":
+        if self.t_min >= self.t_max:
+            raise ValueError("t_min must be smaller than t_max")
         return self
 
 
@@ -137,6 +167,46 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail="Internal server error while processing graph request",
+            ) from error
+
+    @application.post("/api/v1/parametric")
+    def generate_parametric_graph(request: ParametricGraphRequest):
+        try:
+            result = parametric_engine.generate_parametric_coordinates(
+                x_equation=request.x_expression,
+                y_equation=request.y_expression,
+                t_min=request.t_min,
+                t_max=request.t_max,
+                base_samples=request.samples,
+                adaptive=request.adaptive,
+            )
+
+            return {
+                "success": True,
+                "x_expression": result["x_equation"],
+                "y_expression": result["y_equation"],
+                "adaptive": result["adaptive"],
+                "total_points": result["total_points"],
+                "coordinates": result["coordinates"],
+                "interval": result["interval"],
+                "domain": result["domain"],
+                "t_discontinuities": result["t_discontinuities"],
+                "t_discontinuity_analysis": result["t_discontinuity_analysis"],
+                "sampling_metadata": result["sampling_metadata"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing parametric request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing parametric request",
             ) from error
 
     return application

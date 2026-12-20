@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ScatterData } from 'plotly.js-dist-min'
-import type { GraphResponsePayload } from '../src/services/graphTypes.ts'
+import type {
+  GraphResponsePayload,
+  ParametricResponsePayload,
+} from '../src/services/graphTypes.ts'
 import type {
   EquationPlotState,
   ValidatedEquation,
 } from '../src/types/workspace.ts'
 import {
   buildDiscontinuityShapes,
+  buildParametricPlotlyTraces,
+  buildParametricSeriesWithDiscontinuities,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
   buildSeriesWithDiscontinuities,
   computeInitialYRange,
+  computeParametricViewportRanges,
   computePinchedViewportRange,
 } from '../src/utils/plotlyTransform.ts'
 
@@ -423,5 +429,426 @@ describe('buildPlotlyLayout & buildPlotlyConfig', () => {
       shapes,
     })
     assert.equal(layout.shapes?.length, 1)
+    assert.deepEqual(layout.xaxis?.range, [-5, 5])
+    assert.equal(layout.yaxis?.scaleanchor, undefined)
+  })
+})
+
+function makeParametricResponse(
+  overrides: Partial<ParametricResponsePayload> = {},
+): ParametricResponsePayload {
+  return {
+    success: true,
+    x_expression: 'cos(t)',
+    y_expression: 'sin(t)',
+    adaptive: false,
+    total_points: 5,
+    coordinates: [
+      { t: 0, x: 1, y: 0 },
+      { t: Math.PI / 2, x: 0, y: 1 },
+      { t: Math.PI, x: -1, y: 0 },
+      { t: (3 * Math.PI) / 2, x: 0, y: -1 },
+      { t: 2 * Math.PI, x: 1, y: 0 },
+    ],
+    interval: { t_min: 0, t_max: 2 * Math.PI },
+    domain: {
+      x_component_domain: {
+        status: 'success',
+        equation: 'cos(t)',
+        domain: { type: 'all_reals' },
+        boundaries: [],
+      },
+      y_component_domain: {
+        status: 'success',
+        equation: 'sin(t)',
+        domain: { type: 'all_reals' },
+        boundaries: [],
+      },
+      shared_parameter_domain: {
+        status: 'success',
+        equation: 'x(t)=cos(t), y(t)=sin(t)',
+        domain: { type: 'all_reals' },
+        boundaries: [],
+      },
+    },
+    t_discontinuities: [],
+    t_discontinuity_analysis: {
+      status: 'complete',
+      is_complete: true,
+      truncated: false,
+      failed: false,
+      max_candidates: 2000,
+    },
+    sampling_metadata: {
+      sampling_method: 'uniform',
+      evaluations_used: 10,
+      max_evaluations: 150000,
+      max_depth_reached: 0,
+      max_depth: 10,
+      coordinate_count: 5,
+      max_coordinates: 50000,
+      is_complete: true,
+      budget_exhausted: false,
+      evaluation_budget_exhausted: false,
+      coordinate_budget_exhausted: false,
+      depth_limit_reached: false,
+      stop_reasons: [],
+    },
+    ...overrides,
+  }
+}
+
+describe('buildParametricSeriesWithDiscontinuities & buildParametricPlotlyTraces', () => {
+  it('preserves strict t-order, self-intersections, and hover t/x/y for unit circle and Lissajous curves', () => {
+    const circle = makeParametricResponse()
+    const circleTraces = buildParametricPlotlyTraces(circle, {
+      color: '#2563eb',
+    })
+    assert.equal(circleTraces.length, 1)
+    const circleTrace = circleTraces[0] as ScatterData & {
+      customdata?: (number | null)[]
+    }
+    assert.equal(circleTrace.connectgaps, false)
+    assert.equal(circleTrace.line?.color, '#2563eb')
+    assert.deepEqual(circleTrace.x, [1, 0, -1, 0, 1])
+    assert.deepEqual(circleTrace.y, [0, 1, 0, -1, 0])
+    assert.deepEqual(circleTrace.customdata, [
+      0,
+      Math.PI / 2,
+      Math.PI,
+      (3 * Math.PI) / 2,
+      2 * Math.PI,
+    ])
+    assert.match(String(circleTrace.hovertemplate), /customdata/)
+
+    // Lissajous x(t)=cos(3t), y(t)=sin(2t) passes through (0, 0) twice at distinct t
+    const lissajous = makeParametricResponse({
+      x_expression: 'cos(3t)',
+      y_expression: 'sin(2t)',
+      coordinates: [
+        { t: 0, x: 1, y: 0 },
+        { t: Math.PI / 2, x: 0, y: 0 },
+        { t: Math.PI, x: -1, y: 0 },
+        { t: (3 * Math.PI) / 2, x: 0, y: 0 },
+        { t: 2 * Math.PI, x: 1, y: 0 },
+      ],
+    })
+    const lissajousTrace = buildParametricPlotlyTraces(lissajous)[0] as ScatterData
+    assert.deepEqual(lissajousTrace.x, [1, 0, -1, 0, 1])
+    assert.deepEqual(lissajousTrace.y, [0, 0, 0, 0, 0])
+  })
+
+  it('plots parabola x(t)=t, y(t)=t^2 without altering coordinate values', () => {
+    const parabola = makeParametricResponse({
+      x_expression: 't',
+      y_expression: 't^2',
+      coordinates: [
+        { t: -2, x: -2, y: 4 },
+        { t: 0, x: 0, y: 0 },
+        { t: 2, x: 2, y: 4 },
+      ],
+    })
+    const trace = buildParametricPlotlyTraces(parabola)[0] as ScatterData
+    assert.deepEqual(trace.x, [-2, 0, 2])
+    assert.deepEqual(trace.y, [4, 0, 4])
+  })
+
+  it('inserts null gaps on null and nonfinite coordinates without connecting across them', () => {
+    const series = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -2, x: null, y: -2 },
+        { t: -1, x: -1, y: -1 },
+        { t: 0, x: Number.NaN, y: 0 },
+        { t: 0.5, x: 2, y: Number.POSITIVE_INFINITY },
+        { t: 1, x: 1, y: 1 },
+        { t: 2, x: 2, y: null },
+      ],
+      [],
+    )
+
+    assert.deepEqual(series, {
+      t: [-1, null, 1],
+      x: [-1, null, 1],
+      y: [-1, null, 1],
+    })
+  })
+
+  it('breaks segments across confirmed singularities, excluded boundaries, and uncertain brackets', () => {
+    // Confirmed singularity between finite samples
+    const singularitySeries = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.2, x: -5, y: -0.2 },
+        { t: 0.2, x: 5, y: 0.2 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'singularity',
+          source: 'denominator_root',
+        },
+      ],
+    )
+    assert.deepEqual(singularitySeries, {
+      t: [-0.2, null, 0.2],
+      x: [-5, null, 5],
+      y: [-0.2, null, 0.2],
+    })
+
+    // Excluded boundary between finite samples
+    const boundarySeries = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.1, x: 0.1, y: -0.1 },
+        { t: 0.1, x: 0.1, y: 0.1 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'excluded_boundary',
+          source: 'domain_boundary',
+        },
+      ],
+    )
+    assert.deepEqual(boundarySeries, {
+      t: [-0.1, null, 0.1],
+      x: [0.1, null, 0.1],
+      y: [-0.1, null, 0.1],
+    })
+
+    // Uncertain singularity bracket overlapping finite samples
+    const uncertainSeries = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.5, x: -2, y: -0.5 },
+        { t: -0.02, x: -50, y: -0.02 },
+        { t: 0.03, x: 33.3, y: 0.03 },
+        { t: 0.5, x: 2, y: 0.5 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'uncertain',
+          source: 'numerical_bracket',
+          bracket: [-0.05, 0.05],
+        },
+      ],
+    )
+    assert.deepEqual(uncertainSeries, {
+      t: [-0.5, null, -0.02, null, 0.03, null, 0.5],
+      x: [-2, null, -50, null, 33.3, null, 2],
+      y: [-0.5, null, -0.02, null, 0.03, null, 0.5],
+    })
+  })
+
+  it('does not connect across exact singularity, excluded-boundary, or uncertain-bracket endpoint samples', () => {
+    const exactSingularity = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.2, x: -5, y: -0.2 },
+        { t: 0, x: 999, y: 0 },
+        { t: 0.2, x: 5, y: 0.2 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'singularity',
+          source: 'denominator_root',
+        },
+      ],
+    )
+    assert.deepEqual(exactSingularity, {
+      t: [-0.2, null, 0, null, 0.2],
+      x: [-5, null, 999, null, 5],
+      y: [-0.2, null, 0, null, 0.2],
+    })
+
+    const exactBoundary = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.1, x: -1, y: -0.1 },
+        { t: 0, x: 0, y: 0 },
+        { t: 0.1, x: 1, y: 0.1 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'excluded_boundary',
+          source: 'domain_boundary',
+        },
+      ],
+    )
+    assert.deepEqual(exactBoundary, {
+      t: [-0.1, null, 0, null, 0.1],
+      x: [-1, null, 0, null, 1],
+      y: [-0.1, null, 0, null, 0.1],
+    })
+
+    const bracketEndpoints = buildParametricSeriesWithDiscontinuities(
+      [
+        { t: -0.2, x: -5, y: -0.2 },
+        { t: -0.05, x: -20, y: -0.05 },
+        { t: 0.05, x: 20, y: 0.05 },
+        { t: 0.2, x: 5, y: 0.2 },
+      ],
+      [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'uncertain',
+          source: 'numerical_bracket',
+          bracket: [-0.05, 0.05],
+        },
+      ],
+    )
+    assert.deepEqual(bracketEndpoints, {
+      t: [-0.2, null, -0.05, null, 0.05, null, 0.2],
+      x: [-5, null, -20, null, 20, null, 5],
+      y: [-0.2, null, -0.05, null, 0.05, null, 0.2],
+    })
+  })
+
+  it('returns empty traces for empty or all-null coordinate collections', () => {
+    const empty = makeParametricResponse({ coordinates: [], total_points: 0 })
+    assert.deepEqual(buildParametricPlotlyTraces(empty), [])
+
+    const allNull = makeParametricResponse({
+      coordinates: [
+        { t: -1, x: null, y: -1 },
+        { t: 0, x: null, y: null },
+      ],
+    })
+    assert.deepEqual(buildParametricPlotlyTraces(allNull), [])
+  })
+})
+
+describe('computeParametricViewportRanges & parametric layout', () => {
+  it('returns default [-10, 10] ranges for null, empty, or all-null responses', () => {
+    assert.deepEqual(computeParametricViewportRanges(null), {
+      xRange: [-10, 10],
+      yRange: [-10, 10],
+    })
+    assert.deepEqual(
+      computeParametricViewportRanges(
+        makeParametricResponse({ coordinates: [] }),
+      ),
+      { xRange: [-10, 10], yRange: [-10, 10] },
+    )
+    assert.deepEqual(
+      computeParametricViewportRanges(
+        makeParametricResponse({
+          coordinates: [{ t: 0, x: null, y: 1 }],
+        }),
+      ),
+      { xRange: [-10, 10], yRange: [-10, 10] },
+    )
+  })
+
+  it('preserves legitimate extreme coordinates when no singularity is present', () => {
+    const largeCircle = makeParametricResponse({
+      x_expression: '5000*cos(t)',
+      y_expression: '5000*sin(t)',
+      coordinates: [
+        { t: 0, x: 5000, y: 0 },
+        { t: Math.PI / 2, x: 0, y: 5000 },
+        { t: Math.PI, x: -5000, y: 0 },
+        { t: (3 * Math.PI) / 2, x: 0, y: -5000 },
+      ],
+    })
+
+    const { xRange, yRange } = computeParametricViewportRanges(largeCircle)
+    assert.ok(xRange[0] < -5000 && xRange[1] > 5000)
+    assert.ok(yRange[0] < -5000 && yRange[1] > 5000)
+  })
+
+  it('clamps asymptotic x spikes when singularity metadata is present without modifying coordinates', () => {
+    const coords = Array.from({ length: 100 }, (_, i) => {
+      const t = -2 + (i * 4) / 99
+      if (i === 49) return { t, x: -500000, y: t }
+      if (i === 50) return { t, x: 500000, y: t }
+      return { t, x: Math.sin(t) * 2, y: t }
+    })
+
+    const response = makeParametricResponse({
+      x_expression: '1/t',
+      y_expression: 't',
+      coordinates: coords,
+      t_discontinuities: [
+        {
+          t: 0,
+          component: 'x',
+          kind: 'singularity',
+          source: 'denominator_root',
+        },
+      ],
+    })
+
+    const { xRange, yRange } = computeParametricViewportRanges(response)
+    assert.ok(xRange[0] >= -25 && xRange[1] <= 25)
+    assert.ok(yRange[0] < -2 && yRange[1] > 2)
+    assert.equal(response.coordinates[49].x, -500000)
+    assert.equal(response.coordinates[50].x, 500000)
+  })
+
+  it('preserves legitimate large-scale ranges even when a separate singularity exists in the same component', () => {
+    const coords = Array.from({ length: 100 }, (_, i) => {
+      const t = (i * 2 * Math.PI) / 99
+      return { t, x: 1000 * Math.cos(t), y: 1000 * Math.sin(t) }
+    })
+
+    const largeWithSingularity = makeParametricResponse({
+      x_expression: '1000*cos(t)',
+      y_expression: '1000*sin(t)',
+      coordinates: coords,
+      t_discontinuities: [
+        {
+          t: -5,
+          component: 'x',
+          kind: 'singularity',
+          source: 'denominator_root',
+        },
+      ],
+    })
+
+    const { xRange, yRange } =
+      computeParametricViewportRanges(largeWithSingularity)
+    assert.ok(xRange[0] <= -1000 && xRange[1] >= 1000)
+    assert.ok(yRange[0] <= -1000 && yRange[1] >= 1000)
+
+    // Even with an extreme spike on x, the [-1000, 1000] core range is preserved (not clipped to [-25, 25])
+    const coordsWithSpike = coords.map((pt, idx) =>
+      idx === 50 ? { ...pt, x: 5000000 } : pt,
+    )
+    const largeWithSpike = makeParametricResponse({
+      coordinates: coordsWithSpike,
+      t_discontinuities: [
+        {
+          t: Math.PI,
+          component: 'x',
+          kind: 'singularity',
+          source: 'denominator_root',
+        },
+      ],
+    })
+    const spikeRanges = computeParametricViewportRanges(largeWithSpike)
+    assert.ok(spikeRanges.xRange[0] <= -1000 && spikeRanges.xRange[1] >= 1000)
+    assert.ok(spikeRanges.xRange[1] < 5000000)
+    assert.equal(coordsWithSpike[50].x, 5000000)
+  })
+
+  it('configures optional xRange and equalAspectRatio without using t interval as x-axis range', () => {
+    const layout = buildPlotlyLayout({
+      theme: 'light',
+      interval: { xMin: -10, xMax: 10 },
+      xRange: [-1.2, 1.2],
+      yRange: [-1.2, 1.2],
+      viewOptions: { showGrid: true, showAxes: true, showTicks: true },
+      equalAspectRatio: true,
+    })
+
+    assert.deepEqual(layout.xaxis?.range, [-1.2, 1.2])
+    assert.deepEqual(layout.yaxis?.range, [-1.2, 1.2])
+    assert.equal(layout.yaxis?.scaleanchor, 'x')
+    assert.equal(layout.yaxis?.scaleratio, 1)
   })
 })

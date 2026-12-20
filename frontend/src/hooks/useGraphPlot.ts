@@ -17,6 +17,7 @@ interface UseGraphPlotParams {
   interval: GraphInterval
   isIntervalValid: boolean
   sampling: SamplingConfig
+  isActive?: boolean
 }
 
 const AUTO_REPLOT_DEBOUNCE_MS = 400
@@ -26,6 +27,7 @@ export function useGraphPlot({
   interval,
   isIntervalValid,
   sampling,
+  isActive = true,
 }: UseGraphPlotParams) {
   const [rawPlotStates, setRawPlotStates] = useState<
     Record<string, EquationPlotState>
@@ -38,7 +40,38 @@ export function useGraphPlot({
   const abortControllerRef = useRef<AbortController | null>(null)
   const generationRef = useRef(0)
   const debounceTimerRef = useRef<number | null>(null)
+  const lastExecutedSignatureRef = useRef<string | null>(null)
   const latestParamsRef = useRef({ equations, interval, sampling })
+  const [prevIsActive, setPrevIsActive] = useState(isActive)
+
+  if (prevIsActive !== isActive) {
+    setPrevIsActive(isActive)
+    if (!isActive) {
+      setRawPlotStates((prev) => {
+        let changed = false
+        const next: Record<string, EquationPlotState> = {}
+        for (const [id, state] of Object.entries(prev)) {
+          if (state.status === 'loading') {
+            changed = true
+            next[id] = {
+              ...state,
+              status: state.data ? 'success' : 'idle',
+            }
+          } else {
+            next[id] = state
+          }
+        }
+        return changed ? next : prev
+      })
+      setConnectionPhase((prev) =>
+        prev === 'connecting' ||
+        prev === 'waking_up' ||
+        prev === 'processing'
+          ? 'idle'
+          : prev,
+      )
+    }
+  }
 
   useEffect(() => {
     latestParamsRef.current = { equations, interval, sampling }
@@ -91,10 +124,16 @@ export function useGraphPlot({
       )
 
       if (validEquations.length === 0) {
+        lastExecutedSignatureRef.current = null
         setRawPlotStates({})
         setConnectionPhase('idle')
         return
       }
+
+      const validTargetSignature = validEquations
+        .map((eq) => `${eq.id}:${eq.expression.trim()}`)
+        .join('|')
+      lastExecutedSignatureRef.current = `${validTargetSignature}::${targetInterval.xMin}::${targetInterval.xMax}::${targetSampling.points}::${targetSampling.adaptive}`
 
       const controller = new AbortController()
       abortControllerRef.current = controller
@@ -118,97 +157,103 @@ export function useGraphPlot({
         return next
       })
 
-      const results = await Promise.allSettled(
-        validEquations.map(async (eq) => {
-          const data = await fetchEquationGraph(
-            {
-              equation: eq.expression.trim(),
-              x_min: targetInterval.xMin,
-              x_max: targetInterval.xMax,
-              samples: targetSampling.points,
-              adaptive: targetSampling.adaptive,
-            },
-            controller.signal,
-            {
-              isBackendWarm: isBackendWarmRef.current,
-              onPhaseChange: (phase) => {
-                if (
-                  !controller.signal.aborted &&
-                  generation === generationRef.current
-                ) {
-                  setConnectionPhase(phase)
-                }
+      try {
+        const results = await Promise.allSettled(
+          validEquations.map(async (eq) => {
+            const data = await fetchEquationGraph(
+              {
+                equation: eq.expression.trim(),
+                x_min: targetInterval.xMin,
+                x_max: targetInterval.xMax,
+                samples: targetSampling.points,
+                adaptive: targetSampling.adaptive,
               },
-            },
-          )
-          return { eq, data }
-        }),
-      )
+              controller.signal,
+              {
+                isBackendWarm: isBackendWarmRef.current,
+                onPhaseChange: (phase) => {
+                  if (
+                    !controller.signal.aborted &&
+                    generation === generationRef.current
+                  ) {
+                    setConnectionPhase(phase)
+                  }
+                },
+              },
+            )
+            return { eq, data }
+          }),
+        )
 
-      if (
-        controller.signal.aborted ||
-        generation !== generationRef.current
-      ) {
-        return
-      }
+        if (
+          controller.signal.aborted ||
+          generation !== generationRef.current
+        ) {
+          return
+        }
 
-      let hasSuccess = false
-      let hasRetryableError = false
-      let hasPermanentError = false
+        let hasSuccess = false
+        let hasRetryableError = false
+        let hasPermanentError = false
 
-      setRawPlotStates(() => {
-        const next: Record<string, EquationPlotState> = {}
-        results.forEach((result, index) => {
-          const eq = validEquations[index]
-          if (result.status === 'fulfilled') {
-            hasSuccess = true
-            next[eq.id] = {
-              status: 'success',
-              data: result.value.data,
-              error: null,
-              retryable: false,
-              plottedExpression: eq.expression.trim(),
-            }
-          } else {
-            const reason = result.reason
-            if (
-              reason instanceof DOMException &&
-              reason.name === 'AbortError'
-            ) {
-              return
-            }
-            const retryable =
-              reason instanceof GraphApiError ? reason.retryable : false
-            if (retryable) {
-              hasRetryableError = true
+        setRawPlotStates(() => {
+          const next: Record<string, EquationPlotState> = {}
+          results.forEach((result, index) => {
+            const eq = validEquations[index]
+            if (result.status === 'fulfilled') {
+              hasSuccess = true
+              next[eq.id] = {
+                status: 'success',
+                data: result.value.data,
+                error: null,
+                retryable: false,
+                plottedExpression: eq.expression.trim(),
+              }
             } else {
-              hasPermanentError = true
+              const reason = result.reason
+              if (
+                reason instanceof DOMException &&
+                reason.name === 'AbortError'
+              ) {
+                return
+              }
+              const retryable =
+                reason instanceof GraphApiError ? reason.retryable : false
+              if (retryable) {
+                hasRetryableError = true
+              } else {
+                hasPermanentError = true
+              }
+              const message =
+                reason instanceof Error
+                  ? reason.message
+                  : 'Failed to evaluate equation.'
+              next[eq.id] = {
+                status: 'error',
+                data: null,
+                error: message,
+                retryable,
+                plottedExpression: null,
+              }
             }
-            const message =
-              reason instanceof Error
-                ? reason.message
-                : 'Failed to evaluate equation.'
-            next[eq.id] = {
-              status: 'error',
-              data: null,
-              error: message,
-              retryable,
-              plottedExpression: null,
-            }
-          }
+          })
+          return next
         })
-        return next
-      })
 
-      if (hasSuccess) {
-        isBackendWarmRef.current = true
-        setConnectionPhase('success')
-      } else if (hasRetryableError) {
-        setConnectionPhase('temporary_failure')
-      } else if (hasPermanentError) {
-        setConnectionPhase('error')
-      } else {
-        setConnectionPhase('idle')
+        if (hasSuccess) {
+          isBackendWarmRef.current = true
+          setConnectionPhase('success')
+        } else if (hasRetryableError) {
+          setConnectionPhase('temporary_failure')
+        } else if (hasPermanentError) {
+          setConnectionPhase('error')
+        } else {
+          setConnectionPhase('idle')
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null
+        }
       }
     },
     [cancelPendingRequests],
@@ -224,6 +269,7 @@ export function useGraphPlot({
 
   const resetPlots = useCallback(() => {
     generationRef.current += 1
+    lastExecutedSignatureRef.current = null
     cancelPendingRequests()
     setHasPlottedOnce(false)
     setConnectionPhase('idle')
@@ -239,19 +285,42 @@ export function useGraphPlot({
     const filtered: Record<string, EquationPlotState> = {}
     for (const [id, state] of Object.entries(rawPlotStates)) {
       if (validIds.has(id)) {
-        filtered[id] = state
+        filtered[id] =
+          !isActive && state.status === 'loading'
+            ? { ...state, status: state.data ? 'success' : 'idle' }
+            : state
       }
     }
     return filtered
-  }, [equations, rawPlotStates])
+  }, [equations, rawPlotStates, isActive])
 
   const validSignature = equations
     .filter((eq) => eq.validation.status === 'valid')
     .map((eq) => `${eq.id}:${eq.expression.trim()}`)
     .join('|')
 
+  const currentInputSignature = validSignature
+    ? `${validSignature}::${interval.xMin}::${interval.xMax}::${sampling.points}::${sampling.adaptive}`
+    : ''
+
   useEffect(() => {
-    if (!hasPlottedOnce || !isIntervalValid || !validSignature) {
+    if (!isActive) {
+      if (abortControllerRef.current) {
+        lastExecutedSignatureRef.current = null
+      }
+      generationRef.current += 1
+      cancelPendingRequests()
+    }
+  }, [isActive, cancelPendingRequests])
+
+  useEffect(() => {
+    if (
+      !isActive ||
+      !hasPlottedOnce ||
+      !isIntervalValid ||
+      !currentInputSignature ||
+      currentInputSignature === lastExecutedSignatureRef.current
+    ) {
       return
     }
 
@@ -272,13 +341,10 @@ export function useGraphPlot({
       }
     }
   }, [
+    isActive,
     hasPlottedOnce,
     isIntervalValid,
-    validSignature,
-    interval.xMin,
-    interval.xMax,
-    sampling.points,
-    sampling.adaptive,
+    currentInputSignature,
     executePlot,
   ])
 

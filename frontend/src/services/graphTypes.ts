@@ -31,3 +31,65 @@ export interface GraphResponsePayload {
   discontinuities: DiscontinuityResult[]
   discontinuity_analysis?: DiscontinuityAnalysisMetadata
 }
+
+export interface ParametricCoordinatePoint {
+  t: number
+  x: number | null
+  y: number | null
+}
+
+export interface ParametricRequestPayload {
+  x_expression: string
+  y_expression: string
+  t_min: number
+  t_max: number
+  samples: number
+  adaptive: boolean
+}
+
+export interface ParametricDomainResult {
+  x_component_domain: DomainResult
+  y_component_domain: DomainResult
+  shared_parameter_domain: DomainResult
+}
+
+export interface ParametricDiscontinuity {
+  t: number
+  component: 'x' | 'y' | 'both'
+  kind: 'singularity' | 'excluded_boundary' | 'uncertain'
+  source: string
+  bracket?: [number, number]
+}
+
+export interface ParametricSamplingMetadata {
+  sampling_method: 'adaptive' | 'uniform'
+  evaluations_used: number
+  max_evaluations: number
+  max_depth_reached: number
+  max_depth: number
+  coordinate_count: number
+  max_coordinates: number
+  is_complete: boolean
+  budget_exhausted: boolean
+  evaluation_budget_exhausted: boolean
+  coordinate_budget_exhausted: boolean
+  depth_limit_reached: boolean
+  stop_reasons: string[]
+}
+
+export interface ParametricResponsePayload {
+  success: boolean
+  x_expression: string
+  y_expression: string
+  adaptive: boolean
+  total_points: number
+  coordinates: ParametricCoordinatePoint[]
+  interval: {
+    t_min: number
+    t_max: number
+  }
+  domain: ParametricDomainResult
+  t_discontinuities: ParametricDiscontinuity[]
+  t_discontinuity_analysis: DiscontinuityAnalysisMetadata
+  sampling_metadata: ParametricSamplingMetadata
+}

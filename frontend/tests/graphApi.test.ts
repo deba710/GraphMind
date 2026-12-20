@@ -3,11 +3,16 @@ import { describe, it } from 'node:test'
 import {
   checkBackendHealth,
   fetchEquationGraph,
+  fetchParametricGraph,
   GraphApiError,
   resolveApiBaseUrl,
   type GraphRequestPhase,
 } from '../src/services/graphApi.ts'
-import type { GraphRequestPayload } from '../src/services/graphTypes.ts'
+import type {
+  GraphRequestPayload,
+  ParametricRequestPayload,
+  ParametricResponsePayload,
+} from '../src/services/graphTypes.ts'
 
 const SAMPLE_PAYLOAD: GraphRequestPayload = {
   equation: 'x^2',
@@ -492,5 +497,191 @@ describe('discontinuity_analysis metadata contract', () => {
       { value: 0, included: false },
       { value: 'pi/2', included: null, status: 'unresolved' },
     ])
+  })
+})
+
+describe('fetchParametricGraph', () => {
+  const PARAMETRIC_PAYLOAD: ParametricRequestPayload = {
+    x_expression: '1/t',
+    y_expression: 't',
+    t_min: -1,
+    t_max: 1,
+    samples: 21,
+    adaptive: true,
+  }
+
+  const PARAMETRIC_RESPONSE: ParametricResponsePayload = {
+    success: true,
+    x_expression: '1/t',
+    y_expression: 't',
+    adaptive: true,
+    total_points: 3,
+    coordinates: [
+      { t: -1, x: -1, y: -1 },
+      { t: 0, x: null, y: 0 },
+      { t: 1, x: 1, y: 1 },
+    ],
+    interval: { t_min: -1, t_max: 1 },
+    domain: {
+      x_component_domain: {
+        status: 'success',
+        equation: '1/t',
+        domain: {
+          type: 'union',
+          components: [
+            { type: 'interval', start: '-oo', end: 0, left_included: false, right_included: false },
+            { type: 'interval', start: 0, end: 'oo', left_included: false, right_included: false },
+          ],
+        },
+        boundaries: [{ value: 0, included: false }],
+      },
+      y_component_domain: {
+        status: 'success',
+        equation: 't',
+        domain: { type: 'all_reals' },
+        boundaries: [],
+      },
+      shared_parameter_domain: {
+        status: 'success',
+        equation: '(1/t, t)',
+        domain: {
+          type: 'union',
+          components: [
+            { type: 'interval', start: '-oo', end: 0, left_included: false, right_included: false },
+            { type: 'interval', start: 0, end: 'oo', left_included: false, right_included: false },
+          ],
+        },
+        boundaries: [{ value: 0, included: false }],
+      },
+    },
+    t_discontinuities: [
+      { t: 0, component: 'x', kind: 'singularity', source: 'symbolic' },
+    ],
+    t_discontinuity_analysis: {
+      status: 'complete',
+      is_complete: true,
+      truncated: false,
+      failed: false,
+      max_candidates: 2000,
+      reason: null,
+    },
+    sampling_metadata: {
+      sampling_method: 'adaptive',
+      evaluations_used: 42,
+      max_evaluations: 150000,
+      max_depth_reached: 2,
+      max_depth: 8,
+      coordinate_count: 3,
+      max_coordinates: 50000,
+      is_complete: true,
+      budget_exhausted: false,
+      evaluation_budget_exhausted: false,
+      coordinate_budget_exhausted: false,
+      depth_limit_reached: false,
+      stop_reasons: [],
+    },
+  }
+
+  it('posts to /api/v1/parametric with exact payload and parses null coordinates', async () => {
+    let seenUrl = ''
+    let seenBody = ''
+
+    const data = await fetchParametricGraph(PARAMETRIC_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com/',
+      isDev: false,
+      fetchFn: async (input, init) => {
+        seenUrl = String(input)
+        seenBody = String(init?.body ?? '')
+        return new Response(JSON.stringify(PARAMETRIC_RESPONSE), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+
+    assert.equal(seenUrl, 'https://api.example.com/api/v1/parametric')
+    assert.deepEqual(JSON.parse(seenBody), PARAMETRIC_PAYLOAD)
+    assert.equal(data.total_points, 3)
+    assert.equal(data.coordinates[1].x, null)
+    assert.equal(data.coordinates[1].y, 0)
+    assert.equal(data.t_discontinuities[0].component, 'x')
+    assert.equal(data.sampling_metadata.is_complete, true)
+  })
+
+  it('surfaces backend 400 and 422 validation errors without retrying', async () => {
+    let calls = 0
+    await assert.rejects(
+      () =>
+        fetchParametricGraph(PARAMETRIC_PAYLOAD, undefined, {
+          isDev: true,
+          fetchFn: async () => {
+            calls += 1
+            return new Response(
+              JSON.stringify({ detail: 'Unknown variable: x' }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            )
+          },
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 400 &&
+        err.retryable === false &&
+        err.message === 'Unknown variable: x',
+    )
+    assert.equal(calls, 1)
+
+    calls = 0
+    await assert.rejects(
+      () =>
+        fetchParametricGraph(PARAMETRIC_PAYLOAD, undefined, {
+          isDev: true,
+          fetchFn: async () => {
+            calls += 1
+            return new Response(
+              JSON.stringify({
+                detail: [{ msg: 'Value error, t_min must be smaller than t_max' }],
+              }),
+              { status: 422, headers: { 'Content-Type': 'application/json' } },
+            )
+          },
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 422 &&
+        err.retryable === false &&
+        err.message.includes('t_min must be smaller than t_max'),
+    )
+    assert.equal(calls, 1)
+  })
+
+  it('handles network errors and respects AbortSignal', async () => {
+    await assert.rejects(
+      () =>
+        fetchParametricGraph(PARAMETRIC_PAYLOAD, undefined, {
+          baseUrl: 'https://api.example.com',
+          isDev: false,
+          maxRetries: 0,
+          fetchFn: async () => {
+            throw new TypeError('Failed to fetch')
+          },
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 0 &&
+        err.retryable === true,
+    )
+
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(
+      () =>
+        fetchParametricGraph(PARAMETRIC_PAYLOAD, controller.signal, {
+          isDev: true,
+          fetchFn: async () => {
+            throw new Error('should not be called')
+          },
+        }),
+      (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
+    )
   })
 })
