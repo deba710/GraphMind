@@ -28,9 +28,10 @@ class DomainAnalyzer:
     They are never silently treated as all real numbers.
     """
 
-    def __init__(self, equation_engine):
+    def __init__(self, equation_engine, variable: str = "x"):
         self.equation_engine = equation_engine
-        self.x_symbol = sp.Symbol("x", real=True)
+        self.variable = variable
+        self.x_symbol = sp.Symbol(variable, real=True)
 
     def _endpoint_value(self, value):
         """Convert a symbolic endpoint into a JSON-friendly value."""
@@ -378,26 +379,19 @@ class DomainAnalyzer:
             extracted.append(item)
         return extracted
 
-    def analyze(self, equation):
+    def _analyze_sympy_with_raw(
+        self,
+        equation: str,
+        symbolic_expression: sp.Expr,
+    ) -> tuple[dict, sp.Set | None]:
         """
-        Analyze the mathematical real domain of an equation.
+        Analyze an already-converted SymPy expression in `self.x_symbol`.
 
-        Returns a structured result with:
-        - status
-        - original equation
-        - symbolic domain representation
-        - finite domain boundaries
-
-        A solver failure returns status='unresolved'.
+        Returns `(json_safe_result, raw_sympy_domain_or_none)` so callers that
+        need set operations (such as parametric domain intersection) can use
+        the raw SymPy `Set` without leaking it into JSON-serialized outputs.
         """
-
         try:
-            ast_node = self.equation_engine.parse_equation(equation)
-
-            symbolic_expression = (
-                self.equation_engine.convert_to_sympy(ast_node)
-            )
-
             domain = continuous_domain(
                 symbolic_expression,
                 self.x_symbol,
@@ -407,13 +401,76 @@ class DomainAnalyzer:
             serialized_domain = self._serialize_set(domain)
             boundaries = self._extract_boundaries(domain)
 
-            return {
-                "status": "success",
-                "equation": equation,
-                "domain": serialized_domain,
-                "boundaries": boundaries,
-            }
+            return (
+                {
+                    "status": "success",
+                    "equation": equation,
+                    "domain": serialized_domain,
+                    "boundaries": boundaries,
+                },
+                domain,
+            )
 
+        except SYMPY_SOLVER_ERRORS as error:
+            return (
+                {
+                    "status": "unresolved",
+                    "equation": equation,
+                    "domain": None,
+                    "boundaries": [],
+                    "reason": str(error),
+                },
+                None,
+            )
+
+        except RuntimeError as error:
+            # Known SymPy runtime solver failures must not masquerade as
+            # valid domains, while programming bugs (NameError, KeyError,
+            # AttributeError) still propagate.
+            return (
+                {
+                    "status": "unresolved",
+                    "equation": equation,
+                    "domain": None,
+                    "boundaries": [],
+                    "reason": (
+                        f"Domain solver runtime error: "
+                        f"{type(error).__name__}: {error}"
+                    ),
+                },
+                None,
+            )
+
+    def analyze_sympy_expression(
+        self,
+        equation: str,
+        symbolic_expression: sp.Expr,
+    ) -> dict:
+        """
+        Analyze an already-converted SymPy expression and return only
+        JSON-safe domain data.
+        """
+        result, _ = self._analyze_sympy_with_raw(equation, symbolic_expression)
+        return result
+
+    def analyze(self, equation: str) -> dict:
+        """
+        Analyze the mathematical real domain of a Cartesian x-equation.
+
+        Returns a structured result with:
+        - status
+        - original equation
+        - symbolic domain representation
+        - finite domain boundaries
+
+        A solver failure returns status='unresolved'.
+        """
+        try:
+            ast_node = self.equation_engine.parse_equation(equation)
+
+            symbolic_expression = (
+                self.equation_engine.convert_to_sympy(ast_node)
+            )
         except SYMPY_SOLVER_ERRORS as error:
             return {
                 "status": "unresolved",
@@ -422,11 +479,7 @@ class DomainAnalyzer:
                 "boundaries": [],
                 "reason": str(error),
             }
-
         except RuntimeError as error:
-            # Known SymPy runtime solver failures must not masquerade as
-            # valid domains, while programming bugs (NameError, KeyError,
-            # AttributeError) still propagate.
             return {
                 "status": "unresolved",
                 "equation": equation,
@@ -437,3 +490,5 @@ class DomainAnalyzer:
                     f"{type(error).__name__}: {error}"
                 ),
             }
+
+        return self.analyze_sympy_expression(equation, symbolic_expression)

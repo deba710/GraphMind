@@ -385,3 +385,50 @@ def test_complement_membership_solver_error_and_union_propagation(analyzer):
         {"value": 5, "included": True},
         {"value": 7, "included": True},
     ]
+
+
+def test_parameterized_t_domain_analyzer_supports_sqrt_log_tan_and_json_serialization():
+    import json
+
+    t_analyzer = DomainAnalyzer(equation_engine, variable="t")
+    t_sym = sp.Symbol("t", real=True)
+    assert t_analyzer.variable == "t"
+    assert t_analyzer.x_symbol == t_sym
+
+    sqrt_result = t_analyzer.analyze_sympy_expression("sqrt(t)", sp.sqrt(t_sym))
+    assert sqrt_result == {
+        "status": "success",
+        "equation": "sqrt(t)",
+        "domain": {
+            "type": "interval",
+            "start": 0,
+            "end": "oo",
+            "left_included": True,
+            "right_included": False,
+        },
+        "boundaries": [{"value": 0, "included": True}],
+    }
+    json.dumps(sqrt_result)
+
+    log_result = t_analyzer.analyze_sympy_expression("log(t)", sp.log(t_sym))
+    assert log_result == {
+        "status": "success",
+        "equation": "log(t)",
+        "domain": {
+            "type": "interval",
+            "start": 0,
+            "end": "oo",
+            "left_included": False,
+            "right_included": False,
+        },
+        "boundaries": [{"value": 0, "included": False}],
+    }
+    json.dumps(log_result)
+
+    tan_result, tan_raw = t_analyzer._analyze_sympy_with_raw("tan(t)", sp.tan(t_sym))
+    assert tan_result["status"] == "success"
+    assert tan_result["domain"]["type"] == "complement"
+    assert tan_result["domain"]["base"] == {"type": "all_reals"}
+    assert tan_result["domain"]["excluded"]["type"] == "union"
+    assert isinstance(tan_raw, sp.Complement)
+    json.dumps(tan_result)
