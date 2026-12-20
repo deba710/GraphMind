@@ -3,6 +3,7 @@ import type {
   BackendConnectionPhase,
   EquationPlotState,
   GraphInterval,
+  GraphMode,
   GraphViewOptions,
   IntervalInputState,
   IntervalValidationResult,
@@ -10,11 +11,16 @@ import type {
   ValidatedEquation,
 } from '../../types/workspace'
 import { AnalysisPanel } from '../analysis/AnalysisPanel'
-import { EquationPanel } from '../equation/EquationPanel'
+import {
+  EquationPanel,
+  type ParametricInputProps,
+} from '../equation/EquationPanel'
 import { GraphWorkspace } from '../graph/GraphWorkspace'
 
 interface WorkspaceProps {
   theme: Theme
+  graphMode: GraphMode
+  onChangeGraphMode: (mode: GraphMode) => void
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
   connectionPhase: BackendConnectionPhase
@@ -24,6 +30,7 @@ interface WorkspaceProps {
   intervalInputs: IntervalInputState
   intervalValidation: IntervalValidationResult
   displayInterval: GraphInterval
+  parametric: ParametricInputProps
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
   hasNonEmptyEquation: boolean
@@ -47,6 +54,8 @@ interface WorkspaceProps {
 
 export function Workspace({
   theme,
+  graphMode,
+  onChangeGraphMode,
   equations,
   plotStates,
   connectionPhase,
@@ -56,6 +65,7 @@ export function Workspace({
   intervalInputs,
   intervalValidation,
   displayInterval,
+  parametric,
   sampling,
   viewOptions,
   hasNonEmptyEquation,
@@ -82,12 +92,15 @@ export function Workspace({
     >
       <aside className="left-panel" aria-label="Equation workspace">
         <EquationPanel
+          graphMode={graphMode}
+          onChangeGraphMode={onChangeGraphMode}
           equations={equations}
           plotStates={plotStates}
           isPlotting={isPlotting}
           lastAddedId={lastAddedId}
           intervalInputs={intervalInputs}
           intervalValidation={intervalValidation}
+          parametric={parametric}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}

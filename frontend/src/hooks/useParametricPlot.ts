@@ -9,6 +9,7 @@ import type {
   ParametricPlotState,
   SamplingConfig,
 } from '../types/workspace'
+import { clearStaleParametricError } from '../utils/parametricState'
 
 interface UseParametricPlotParams {
   xExpression: string
@@ -62,7 +63,17 @@ export function useParametricPlot({
     interval,
     sampling,
   })
+  const xTrimmed = xExpression.trim()
+  const yTrimmed = yExpression.trim()
+  const hasValidInputs =
+    isXValid &&
+    isYValid &&
+    isIntervalValid &&
+    xTrimmed.length > 0 &&
+    yTrimmed.length > 0
+
   const [prevIsActive, setPrevIsActive] = useState(isActive)
+  const [prevHasValidInputs, setPrevHasValidInputs] = useState(hasValidInputs)
 
   if (prevIsActive !== isActive) {
     setPrevIsActive(isActive)
@@ -81,6 +92,16 @@ export function useParametricPlot({
         prev === 'processing'
           ? 'idle'
           : prev,
+      )
+    }
+  }
+
+  if (prevHasValidInputs !== hasValidInputs) {
+    setPrevHasValidInputs(hasValidInputs)
+    if (!hasValidInputs && plotState.status === 'error') {
+      setPlotState((prev) => clearStaleParametricError(prev, false))
+      setConnectionPhase((prev) =>
+        prev === 'error' || prev === 'temporary_failure' ? 'idle' : prev,
       )
     }
   }
@@ -256,13 +277,9 @@ export function useParametricPlot({
     }
   }, [isActive, cancelPendingRequests])
 
-  const xTrimmed = xExpression.trim()
-  const yTrimmed = yExpression.trim()
-
-  const currentInputSignature =
-    isXValid && isYValid && xTrimmed && yTrimmed
-      ? `${xTrimmed}::${yTrimmed}::${interval.xMin}::${interval.xMax}::${sampling.points}::${sampling.adaptive}`
-      : ''
+  const currentInputSignature = hasValidInputs
+    ? `${xTrimmed}::${yTrimmed}::${interval.xMin}::${interval.xMax}::${sampling.points}::${sampling.adaptive}`
+    : ''
 
   useEffect(() => {
     if (

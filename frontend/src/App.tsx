@@ -17,6 +17,8 @@ function App() {
       />
       <Workspace
         theme={theme}
+        graphMode={workspace.graphMode}
+        onChangeGraphMode={workspace.setGraphMode}
         equations={workspace.equations}
         plotStates={workspace.plotStates}
         connectionPhase={workspace.connectionPhase}
@@ -26,6 +28,20 @@ function App() {
         intervalInputs={workspace.intervalInputs}
         intervalValidation={workspace.intervalValidation}
         displayInterval={workspace.displayInterval}
+        parametric={{
+          xExpression: workspace.parametric.xExpression,
+          yExpression: workspace.parametric.yExpression,
+          xValidation: workspace.parametric.xValidation,
+          yValidation: workspace.parametric.yValidation,
+          tMinInput: workspace.parametric.tMinInput,
+          tMaxInput: workspace.parametric.tMaxInput,
+          tValidation: workspace.parametric.tValidation,
+          plotState: workspace.parametric.plotState,
+          onChangeXExpression: workspace.parametric.updateXExpression,
+          onChangeYExpression: workspace.parametric.updateYExpression,
+          onUpdateTMin: workspace.parametric.updateTMin,
+          onUpdateTMax: workspace.parametric.updateTMax,
+        }}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
         hasNonEmptyEquation={workspace.hasNonEmptyEquation}

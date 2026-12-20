@@ -2,21 +2,43 @@ import { ChevronDown, LineChart, Loader2, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import type {
   EquationPlotState,
+  ExpressionValidationResult,
+  GraphMode,
   IntervalInputState,
   IntervalValidationResult,
+  ParametricPlotState,
   SamplingConfig,
   ValidatedEquation,
 } from '../../types/workspace'
 import { EquationEditor } from './EquationEditor'
 import { IntervalControls } from './IntervalControls'
+import { ParametricEditor } from './ParametricEditor'
+
+export interface ParametricInputProps {
+  xExpression: string
+  yExpression: string
+  xValidation: ExpressionValidationResult
+  yValidation: ExpressionValidationResult
+  tMinInput: string
+  tMaxInput: string
+  tValidation: IntervalValidationResult
+  plotState: ParametricPlotState
+  onChangeXExpression: (value: string) => void
+  onChangeYExpression: (value: string) => void
+  onUpdateTMin: (value: string) => void
+  onUpdateTMax: (value: string) => void
+}
 
 interface EquationPanelProps {
+  graphMode: GraphMode
+  onChangeGraphMode: (mode: GraphMode) => void
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
   isPlotting: boolean
   lastAddedId: string | null
   intervalInputs: IntervalInputState
   intervalValidation: IntervalValidationResult
+  parametric: ParametricInputProps
   sampling: SamplingConfig
   hasNonEmptyEquation: boolean
   hasInvalidEquation: boolean
@@ -34,12 +56,15 @@ interface EquationPanelProps {
 }
 
 export function EquationPanel({
+  graphMode,
+  onChangeGraphMode,
   equations,
   plotStates,
   isPlotting,
   lastAddedId,
   intervalInputs,
   intervalValidation,
+  parametric,
   sampling,
   hasNonEmptyEquation,
   hasInvalidEquation,
@@ -57,14 +82,22 @@ export function EquationPanel({
 }: EquationPanelProps) {
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false)
 
-  const canSubmitGraph =
-    intervalValidation.isValid && hasNonEmptyEquation && !hasInvalidEquation
+  const isParametric = graphMode === 'parametric'
+  const activeIntervalValidation = isParametric
+    ? parametric.tValidation
+    : intervalValidation
+
+  const canSubmitGraph = isParametric
+    ? parametric.tValidation.isValid &&
+      parametric.xValidation.status === 'valid' &&
+      parametric.yValidation.status === 'valid'
+    : intervalValidation.isValid && hasNonEmptyEquation && !hasInvalidEquation
 
   const showOptionsOnMobile =
-    isMobileOptionsOpen || !intervalValidation.isValid
+    isMobileOptionsOpen || !activeIntervalValidation.isValid
 
-  const intervalSummary = intervalValidation.isValid
-    ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}]`
+  const intervalSummary = activeIntervalValidation.isValid
+    ? `[${activeIntervalValidation.xMin}, ${activeIntervalValidation.xMax}]`
     : 'Invalid range'
 
   return (
@@ -85,26 +118,62 @@ export function EquationPanel({
         </button>
       </div>
 
-      <EquationEditor
-        equations={equations}
-        plotStates={plotStates}
-        lastAddedId={lastAddedId}
-        onAutoFocusHandled={onAutoFocusHandled}
-        onChangeExpression={onChangeExpression}
-        onToggleVisibility={onToggleVisibility}
-        onAddEquation={onAddEquation}
-        onRemoveOrResetEquation={onRemoveOrResetEquation}
-        onSubmit={onGraphAction}
-      />
+      <div
+        className="mode-selector"
+        role="group"
+        aria-label="Graph mode"
+      >
+        <button
+          type="button"
+          className={`mode-selector-button ${!isParametric ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={!isParametric}
+          onClick={() => onChangeGraphMode('cartesian')}
+        >
+          Cartesian
+        </button>
+        <button
+          type="button"
+          className={`mode-selector-button ${isParametric ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isParametric}
+          onClick={() => onChangeGraphMode('parametric')}
+        >
+          Parametric
+        </button>
+      </div>
+
+      {isParametric ? (
+        <ParametricEditor
+          xExpression={parametric.xExpression}
+          yExpression={parametric.yExpression}
+          xValidation={parametric.xValidation}
+          yValidation={parametric.yValidation}
+          plotState={parametric.plotState}
+          onChangeXExpression={parametric.onChangeXExpression}
+          onChangeYExpression={parametric.onChangeYExpression}
+          onSubmit={onGraphAction}
+        />
+      ) : (
+        <EquationEditor
+          equations={equations}
+          plotStates={plotStates}
+          lastAddedId={lastAddedId}
+          onAutoFocusHandled={onAutoFocusHandled}
+          onChangeExpression={onChangeExpression}
+          onToggleVisibility={onToggleVisibility}
+          onAddEquation={onAddEquation}
+          onRemoveOrResetEquation={onRemoveOrResetEquation}
+          onSubmit={onGraphAction}
+        />
+      )}
 
       <button
         type="button"
-        className={`mobile-options-toggle ${!intervalValidation.isValid ? 'mobile-options-toggle--invalid' : ''}`}
+        className={`mobile-options-toggle ${!activeIntervalValidation.isValid ? 'mobile-options-toggle--invalid' : ''}`}
         aria-expanded={showOptionsOnMobile}
         onClick={() => setIsMobileOptionsOpen((prev) => !prev)}
       >
         <span className="mobile-options-summary">
-          <strong>Interval &amp; Sampling</strong>
+          <strong>{isParametric ? 'Parameter & Sampling' : 'Interval & Sampling'}</strong>
           <span>
             {intervalSummary} · {sampling.points} pts
             {sampling.adaptive ? ' · Adaptive' : ''}
@@ -119,12 +188,29 @@ export function EquationPanel({
       <div
         className={`equation-controls-group ${showOptionsOnMobile ? '' : 'equation-controls-group--mobile-collapsed'}`}
       >
-        <IntervalControls
-          inputs={intervalInputs}
-          validation={intervalValidation}
-          onChangeXMin={onUpdateXMin}
-          onChangeXMax={onUpdateXMax}
-        />
+        {isParametric ? (
+          <IntervalControls
+            inputs={{
+              xMinInput: parametric.tMinInput,
+              xMaxInput: parametric.tMaxInput,
+            }}
+            validation={parametric.tValidation}
+            heading="Parameter interval"
+            minLabel="t min"
+            maxLabel="t max"
+            minAriaLabel="t minimum"
+            maxAriaLabel="t maximum"
+            onChangeXMin={parametric.onUpdateTMin}
+            onChangeXMax={parametric.onUpdateTMax}
+          />
+        ) : (
+          <IntervalControls
+            inputs={intervalInputs}
+            validation={intervalValidation}
+            onChangeXMin={onUpdateXMin}
+            onChangeXMax={onUpdateXMax}
+          />
+        )}
 
         <section className="control-section" aria-labelledby="sampling-heading">
           <h2 id="sampling-heading">Sampling</h2>

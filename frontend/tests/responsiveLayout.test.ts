@@ -35,4 +35,10 @@ describe('mobile viewport and responsive layout rules', () => {
     assert.match(INDEX_CSS, /font-size:\s*16px/)
     assert.match(INDEX_CSS, /@media \(prefers-reduced-motion:\s*reduce\)/)
   })
+
+  it('includes accessible mode-selector styles and resets parametric editor indentation', () => {
+    assert.match(INDEX_CSS, /\.mode-selector\s*\{/)
+    assert.match(INDEX_CSS, /\.mode-selector-button:focus-visible\s*\{/)
+    assert.match(INDEX_CSS, /\.parametric-editor \.equation-error/)
+  })
 })

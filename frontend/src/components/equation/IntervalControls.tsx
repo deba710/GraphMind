@@ -7,6 +7,11 @@ import { MathText } from '../common/MathText'
 interface IntervalControlsProps {
   inputs: IntervalInputState
   validation: IntervalValidationResult
+  heading?: string
+  minLabel?: string
+  maxLabel?: string
+  minAriaLabel?: string
+  maxAriaLabel?: string
   onChangeXMin: (value: string) => void
   onChangeXMax: (value: string) => void
 }
@@ -14,6 +19,11 @@ interface IntervalControlsProps {
 export function IntervalControls({
   inputs,
   validation,
+  heading = 'Graph interval',
+  minLabel = 'x min',
+  maxLabel = 'x max',
+  minAriaLabel = 'x minimum',
+  maxAriaLabel = 'x maximum',
   onChangeXMin,
   onChangeXMax,
 }: IntervalControlsProps) {
@@ -30,7 +40,7 @@ export function IntervalControls({
   return (
     <section className="control-section" aria-labelledby="interval-heading">
       <div className="section-title-row">
-        <h2 id="interval-heading">Graph interval</h2>
+        <h2 id="interval-heading">{heading}</h2>
         {badgeTex ? (
           <span className="math-badge" aria-hidden="true">
             <MathText tex={badgeTex} />
@@ -42,26 +52,26 @@ export function IntervalControls({
 
       <div className="interval-grid">
         <label>
-          <span>x min</span>
+          <span>{minLabel}</span>
           <input
             type="text"
             inputMode="decimal"
             value={inputs.xMinInput}
             onChange={(event) => onChangeXMin(event.target.value)}
-            aria-label="x minimum"
+            aria-label={minAriaLabel}
             aria-invalid={Boolean(validation.xMinError || validation.rangeError)}
             spellCheck={false}
             autoComplete="off"
           />
         </label>
         <label>
-          <span>x max</span>
+          <span>{maxLabel}</span>
           <input
             type="text"
             inputMode="decimal"
             value={inputs.xMaxInput}
             onChange={(event) => onChangeXMax(event.target.value)}
-            aria-label="x maximum"
+            aria-label={maxAriaLabel}
             aria-invalid={Boolean(validation.xMaxError || validation.rangeError)}
             spellCheck={false}
             autoComplete="off"
