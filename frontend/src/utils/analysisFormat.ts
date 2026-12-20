@@ -1,4 +1,10 @@
 import type {
+  ParametricDiscontinuity,
+  ParametricDomainResult,
+  ParametricResponsePayload,
+  ParametricSamplingMetadata,
+} from '../services/graphTypes'
+import type {
   DiscontinuityAnalysisMetadata,
   DiscontinuityResult,
   DomainBoundary,
@@ -266,5 +272,287 @@ export function formatDiscontinuityAnalysisStatus(
     label: meta.is_complete ? 'Complete' : 'Incomplete',
     isComplete: Boolean(meta.is_complete),
     reason,
+  }
+}
+
+export interface FormattedParametricDomainBoundary extends FormattedBoundary {
+  tLabel: string
+}
+
+export interface FormattedParametricDomainItem {
+  summary: string
+  isUnresolved: boolean
+  reason: string | null
+  boundaries: FormattedParametricDomainBoundary[]
+}
+
+export interface FormattedParametricDomains {
+  shared: FormattedParametricDomainItem
+  xComponent: FormattedParametricDomainItem
+  yComponent: FormattedParametricDomainItem
+}
+
+export interface FormattedParametricDiscontinuity {
+  tLabel: string
+  kindLabel: string
+  componentLabel: string
+  source: string
+  bracketLabel: string | null
+}
+
+export interface FormattedParametricSampling {
+  methodLabel: string
+  evaluationsLabel: string
+  coordinatesLabel: string
+  depthLabel: string
+  isComplete: boolean
+  completenessLabel: string
+  budgetExhausted: boolean
+  stopReasons: string[]
+}
+
+export interface FormattedParametricCoordinateSummary {
+  totalPoints: number
+  tIntervalLabel: string
+  definedCount: number
+  undefinedCount: number
+  xRangeLabel: string
+  yRangeLabel: string
+}
+
+function formatSingleParametricDomain(
+  result: DomainResult | null | undefined,
+): FormattedParametricDomainItem {
+  const formatted = formatDomainResult(result)
+  const rawBoundaries = Array.isArray(result?.boundaries)
+    ? result.boundaries
+    : []
+  const boundaries: FormattedParametricDomainBoundary[] = rawBoundaries.map(
+    (boundary) => {
+      const item = formatDomainBoundary(boundary)
+      return {
+        ...item,
+        tLabel: `t = ${item.label}`,
+      }
+    },
+  )
+
+  return {
+    summary: formatted.summary,
+    isUnresolved: formatted.isUnresolved,
+    reason: formatted.reason,
+    boundaries,
+  }
+}
+
+export function formatParametricDomains(
+  domain: ParametricDomainResult | null | undefined,
+): FormattedParametricDomains {
+  return {
+    shared: formatSingleParametricDomain(domain?.shared_parameter_domain),
+    xComponent: formatSingleParametricDomain(domain?.x_component_domain),
+    yComponent: formatSingleParametricDomain(domain?.y_component_domain),
+  }
+}
+
+export function formatParametricDiscontinuityKind(
+  kind: ParametricDiscontinuity['kind'] | string,
+): string {
+  switch (kind) {
+    case 'singularity':
+      return 'Singularity'
+    case 'excluded_boundary':
+      return 'Excluded boundary'
+    case 'uncertain':
+      return 'Uncertain'
+    default:
+      return 'Unknown discontinuity'
+  }
+}
+
+export function formatParametricDiscontinuityComponent(
+  component: ParametricDiscontinuity['component'] | string,
+): string {
+  switch (component) {
+    case 'x':
+      return 'x(t)'
+    case 'y':
+      return 'y(t)'
+    case 'both':
+      return 'x(t) & y(t)'
+    default:
+      return 'Unknown component'
+  }
+}
+
+export function formatParametricDiscontinuity(
+  item: ParametricDiscontinuity,
+): FormattedParametricDiscontinuity {
+  const tLabel = `t = ${formatNumericValue(item.t)}`
+  const kindLabel = formatParametricDiscontinuityKind(item.kind)
+  const componentLabel = formatParametricDiscontinuityComponent(item.component)
+  const source =
+    typeof item.source === 'string' && item.source.trim().length > 0
+      ? item.source.trim()
+      : 'unknown'
+
+  let bracketLabel: string | null = null
+  if (
+    Array.isArray(item.bracket) &&
+    item.bracket.length === 2 &&
+    typeof item.bracket[0] === 'number' &&
+    typeof item.bracket[1] === 'number' &&
+    Number.isFinite(item.bracket[0]) &&
+    Number.isFinite(item.bracket[1]) &&
+    item.bracket[0] <= item.bracket[1]
+  ) {
+    bracketLabel = `[${formatNumericValue(item.bracket[0])}, ${formatNumericValue(item.bracket[1])}]`
+  }
+
+  return {
+    tLabel,
+    kindLabel,
+    componentLabel,
+    source,
+    bracketLabel,
+  }
+}
+
+function formatBudgetCount(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 'unavailable'
+  }
+  return String(Math.trunc(value))
+}
+
+function formatStopReason(reason: string): string | null {
+  const trimmed = reason.trim()
+  if (!trimmed) {
+    return null
+  }
+  switch (trimmed) {
+    case 'evaluation_budget_exhausted':
+      return 'Evaluation budget exhausted'
+    case 'coordinate_budget_exhausted':
+      return 'Coordinate budget exhausted'
+    case 'depth_limit_reached':
+      return 'Maximum recursion depth reached'
+    default: {
+      const normalized = trimmed.replace(/_/g, ' ')
+      return normalized.charAt(0).toUpperCase() + normalized.slice(1)
+    }
+  }
+}
+
+export function formatParametricSamplingMetadata(
+  meta: ParametricSamplingMetadata | null | undefined,
+): FormattedParametricSampling {
+  if (!meta) {
+    return {
+      methodLabel: 'Unavailable',
+      evaluationsLabel: 'unavailable',
+      coordinatesLabel: 'unavailable',
+      depthLabel: 'unavailable',
+      isComplete: false,
+      completenessLabel: 'Not reported',
+      budgetExhausted: false,
+      stopReasons: [],
+    }
+  }
+
+  const stopReasons: string[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(meta.stop_reasons)) {
+    for (const raw of meta.stop_reasons) {
+      if (typeof raw !== 'string') continue
+      const formatted = formatStopReason(raw)
+      if (formatted && !seen.has(formatted)) {
+        seen.add(formatted)
+        stopReasons.push(formatted)
+      }
+    }
+  }
+
+  const isComplete = Boolean(meta.is_complete)
+  const budgetExhausted = Boolean(
+    meta.budget_exhausted ||
+      meta.evaluation_budget_exhausted ||
+      meta.coordinate_budget_exhausted,
+  )
+
+  return {
+    methodLabel: meta.sampling_method === 'adaptive' ? 'Adaptive' : 'Uniform',
+    evaluationsLabel: `${formatBudgetCount(meta.evaluations_used)} / ${formatBudgetCount(meta.max_evaluations)}`,
+    coordinatesLabel: `${formatBudgetCount(meta.coordinate_count)} / ${formatBudgetCount(meta.max_coordinates)}`,
+    depthLabel: `${formatBudgetCount(meta.max_depth_reached)} / ${formatBudgetCount(meta.max_depth)}`,
+    isComplete,
+    completenessLabel: isComplete ? 'Complete' : 'Incomplete',
+    budgetExhausted,
+    stopReasons,
+  }
+}
+
+export function formatParametricCoordinateSummary(
+  data: ParametricResponsePayload | null | undefined,
+): FormattedParametricCoordinateSummary {
+  const coords = Array.isArray(data?.coordinates) ? data.coordinates : []
+
+  let definedCount = 0
+  let undefinedCount = 0
+  let minX: number | null = null
+  let maxX: number | null = null
+  let minY: number | null = null
+  let maxY: number | null = null
+
+  for (const point of coords) {
+    const hasFiniteX =
+      typeof point.x === 'number' && Number.isFinite(point.x)
+    const hasFiniteY =
+      typeof point.y === 'number' && Number.isFinite(point.y)
+
+    if (hasFiniteX && point.x !== null) {
+      if (minX === null || point.x < minX) minX = point.x
+      if (maxX === null || point.x > maxX) maxX = point.x
+    }
+    if (hasFiniteY && point.y !== null) {
+      if (minY === null || point.y < minY) minY = point.y
+      if (maxY === null || point.y > maxY) maxY = point.y
+    }
+
+    if (hasFiniteX && hasFiniteY) {
+      definedCount += 1
+    } else {
+      undefinedCount += 1
+    }
+  }
+
+  const tMin = data?.interval?.t_min
+  const tMax = data?.interval?.t_max
+  const hasValidInterval =
+    typeof tMin === 'number' &&
+    typeof tMax === 'number' &&
+    Number.isFinite(tMin) &&
+    Number.isFinite(tMax) &&
+    tMin < tMax
+
+  return {
+    totalPoints:
+      typeof data?.total_points === 'number' &&
+      Number.isFinite(data.total_points)
+        ? data.total_points
+        : coords.length,
+    tIntervalLabel: hasValidInterval
+      ? `[${formatNumericValue(tMin)}, ${formatNumericValue(tMax)}]`
+      : 'Unavailable',
+    definedCount,
+    undefinedCount,
+    xRangeLabel:
+      minX !== null && maxX !== null
+        ? `${formatNumericValue(minX)} to ${formatNumericValue(maxX)}`
+        : 'No finite samples',
+    yRangeLabel:
+      minY !== null && maxY !== null
+        ? `${formatNumericValue(minY)} to ${formatNumericValue(maxY)}`
+        : 'No finite samples',
   }
 }
