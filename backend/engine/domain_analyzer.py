@@ -379,6 +379,86 @@ class DomainAnalyzer:
             extracted.append(item)
         return extracted
 
+    def _is_expression_defined_and_real_at(
+        self,
+        symbolic_expression: sp.Expr,
+        point: sp.Basic,
+    ) -> bool:
+        """
+        Return True only when every subexpression of `symbolic_expression`
+        evaluates to a proven finite real value at `point`.
+        """
+        try:
+            for subexpr in sp.preorder_traversal(symbolic_expression):
+                value = subexpr.subs(self.x_symbol, point)
+                if value.is_real is not True or value.is_finite is not True:
+                    return False
+        except SYMPY_SOLVER_ERRORS:
+            return False
+        return True
+
+    def _repair_spurious_open_endpoints(
+        self,
+        domain: sp.Set,
+        symbolic_expression: sp.Expr,
+    ) -> sp.Set:
+        """
+        Close finite open endpoints produced by SymPy's periodic trig domain
+        reduction (e.g. Interval.Ropen(3*pi/2, 2*pi) for sqrt(cos(x))) when
+        the expression and all of its subexpressions are proven finite real
+        at the endpoint.
+        """
+        if isinstance(domain, sp.Interval):
+            left_open = domain.left_open
+            right_open = domain.right_open
+            if (
+                left_open
+                and domain.start.is_finite is True
+                and self._is_expression_defined_and_real_at(
+                    symbolic_expression, domain.start
+                )
+            ):
+                left_open = False
+            if (
+                right_open
+                and domain.end.is_finite is True
+                and self._is_expression_defined_and_real_at(
+                    symbolic_expression, domain.end
+                )
+            ):
+                right_open = False
+            if left_open != domain.left_open or right_open != domain.right_open:
+                return sp.Interval(
+                    domain.start,
+                    domain.end,
+                    left_open=left_open,
+                    right_open=right_open,
+                )
+            return domain
+
+        if isinstance(domain, sp.Union):
+            repaired_args = [
+                self._repair_spurious_open_endpoints(arg, symbolic_expression)
+                for arg in domain.args
+            ]
+            if any(
+                repaired is not orig
+                for repaired, orig in zip(repaired_args, domain.args)
+            ):
+                return sp.Union(*repaired_args)
+            return domain
+
+        if isinstance(domain, sp.Complement) and len(domain.args) == 2:
+            base, excluded = domain.args
+            repaired_base = self._repair_spurious_open_endpoints(
+                base, symbolic_expression
+            )
+            if repaired_base is not base:
+                return sp.Complement(repaired_base, excluded)
+            return domain
+
+        return domain
+
     def _analyze_sympy_with_raw(
         self,
         equation: str,
@@ -396,6 +476,10 @@ class DomainAnalyzer:
                 symbolic_expression,
                 self.x_symbol,
                 sp.S.Reals,
+            )
+            domain = self._repair_spurious_open_endpoints(
+                domain,
+                symbolic_expression,
             )
 
             serialized_domain = self._serialize_set(domain)

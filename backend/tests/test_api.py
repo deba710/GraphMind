@@ -1,4 +1,6 @@
 
+import math
+
 from fastapi.testclient import TestClient
 
 from engine.parametric_engine import parametric_engine
@@ -839,3 +841,144 @@ def test_parametric_api_preserves_shared_parameter_domains():
     trig_shared = r_trig.json()["domain"]["shared_parameter_domain"]
     assert trig_shared["domain"] == {"type": "all_reals"}
     assert trig_shared["boundaries"] == []
+
+
+def test_polar_circle_endpoint_and_defaults():
+    response = client.post(
+        "/api/v1/polar",
+        json={"r_expression": "r = 2"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert data["r_expression"] == "r = 2"
+    assert data["adaptive"] is False
+    assert data["total_points"] == 500
+    assert data["interval"] == {"theta_min": 0.0, "theta_max": 2.0 * math.pi}
+    assert len(data["coordinates"]) == 500
+    first = data["coordinates"][0]
+    assert set(first.keys()) == {"theta", "r", "x", "y"}
+    assert first["theta"] == 0.0 and first["r"] == 2.0 and first["x"] == 2.0
+    assert data["domain"]["status"] == "success"
+    assert data["domain"]["domain"] == {"type": "all_reals"}
+    assert data["theta_discontinuities"] == []
+    assert data["theta_discontinuity_analysis"]["is_complete"] is True
+    assert data["sampling_metadata"]["is_complete"] is True
+
+
+def test_polar_cardioid_and_negative_radius():
+    cardioid = client.post(
+        "/api/v1/polar",
+        json={
+            "r_expression": "r(theta) = 1 + cos(theta)",
+            "theta_min": 0.0,
+            "theta_max": 2.0 * math.pi,
+            "samples": 101,
+        },
+    )
+    assert cardioid.status_code == 200
+    c_data = cardioid.json()
+    assert c_data["theta_discontinuities"] == []
+    origin = [
+        pt for pt in c_data["coordinates"]
+        if math.isclose(pt["theta"], math.pi, abs_tol=1e-9)
+    ]
+    assert len(origin) == 1 and origin[0]["r"] == 0.0
+
+    neg = client.post(
+        "/api/v1/polar",
+        json={"r_expression": "r = -2", "samples": 9},
+    )
+    assert neg.status_code == 200
+    n_data = neg.json()
+    assert n_data["coordinates"][0]["r"] == -2.0
+    assert n_data["coordinates"][0]["x"] == -2.0
+
+
+def test_polar_adaptive_sampling_and_custom_interval():
+    response = client.post(
+        "/api/v1/polar",
+        json={
+            "r_expression": "r = 2*cos(3*theta)",
+            "theta_min": -math.pi,
+            "theta_max": math.pi,
+            "samples": 16,
+            "adaptive": True,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["adaptive"] is True
+    assert data["total_points"] > 16
+    assert data["sampling_metadata"]["sampling_method"] == "adaptive"
+    assert data["sampling_metadata"]["max_depth_reached"] >= 1
+    assert data["sampling_metadata"]["is_complete"] is True
+
+
+def test_polar_discontinuous_and_domain_restricted_equations():
+    pole_resp = client.post(
+        "/api/v1/polar",
+        json={"r_expression": "r = 1/cos(theta)", "samples": 50},
+    )
+    assert pole_resp.status_code == 200
+    p_data = pole_resp.json()
+    assert any(d["kind"] == "singularity" for d in p_data["theta_discontinuities"])
+    assert any(pt["r"] is None and pt["x"] is None for pt in p_data["coordinates"])
+
+    sqrt_resp = client.post(
+        "/api/v1/polar",
+        json={
+            "r_expression": "r = sqrt(theta)",
+            "theta_min": -2.0,
+            "theta_max": 2.0,
+            "samples": 20,
+        },
+    )
+    assert sqrt_resp.status_code == 200
+    s_data = sqrt_resp.json()
+    assert s_data["domain"]["domain"]["type"] == "interval"
+    assert s_data["domain"]["domain"]["start"] == 0
+
+
+def test_polar_invalid_expressions_and_validation_errors():
+    for bad_expr in ("r = x + 1", "r = t", "r = r + 1", "r = unknown(theta)", "r = (theta + 1"):
+        resp = client.post("/api/v1/polar", json={"r_expression": bad_expr})
+        assert resp.status_code == 400
+
+    for bad_payload in (
+        {"r_expression": "   "},
+        {"r_expression": "1+" * 251 + "1"},
+        {"r_expression": "r = 2", "theta_min": 2.0, "theta_max": 2.0},
+        {"r_expression": "r = 2", "theta_min": 5.0, "theta_max": -5.0},
+        {"r_expression": "r = 2", "theta_min": "nan", "theta_max": 2.0},
+        {"r_expression": "r = 2", "theta_min": 0.0, "theta_max": "inf"},
+        {"r_expression": "r = 2", "samples": 1},
+        {"r_expression": "r = 2", "samples": 10001},
+    ):
+        resp = client.post("/api/v1/polar", json=bad_payload)
+        assert resp.status_code == 422
+
+
+def test_polar_budget_exhaustion_and_unexpected_exception(monkeypatch):
+    from engine.polar_engine import polar_engine
+
+    monkeypatch.setattr(polar_engine, "MAX_POLAR_EVALUATIONS", 30)
+    limited = client.post(
+        "/api/v1/polar",
+        json={"r_expression": "r = 2*cos(3*theta)", "samples": 50, "adaptive": True},
+    )
+    assert limited.status_code == 200
+    meta = limited.json()["sampling_metadata"]
+    assert meta["evaluations_used"] <= 30
+    assert meta["evaluation_budget_exhausted"] is True
+    assert meta["budget_exhausted"] is True
+    assert meta["is_complete"] is False
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("Sensitive polar internal failure")
+
+    monkeypatch.setattr(polar_engine, "generate_polar_coordinates", boom)
+    err_resp = client.post("/api/v1/polar", json={"r_expression": "r = 2"})
+    assert err_resp.status_code == 500
+    assert err_resp.json() == {"detail": "Internal server error while processing polar request"}
+    assert "Sensitive polar internal failure" not in err_resp.text

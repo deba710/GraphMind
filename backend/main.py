@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
 from engine.parametric_engine import parametric_engine
+from engine.polar_engine import polar_engine
 
 logger = logging.getLogger("graphmind.api")
 
@@ -86,6 +87,34 @@ class ParametricGraphRequest(BaseModel):
     def validate_t_interval_order(self) -> "ParametricGraphRequest":
         if self.t_min >= self.t_max:
             raise ValueError("t_min must be smaller than t_max")
+        return self
+
+
+class PolarGraphRequest(BaseModel):
+    r_expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    theta_min: float = 0.0
+    theta_max: float = 2.0 * math.pi
+    samples: int = Field(default=500, ge=2, le=10000)
+    adaptive: bool = False
+
+    @field_validator("r_expression")
+    @classmethod
+    def validate_r_expression_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expression cannot be empty")
+        return value
+
+    @field_validator("theta_min", "theta_max")
+    @classmethod
+    def validate_finite_theta_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Interval bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_theta_interval_order(self) -> "PolarGraphRequest":
+        if self.theta_min >= self.theta_max:
+            raise ValueError("theta_min must be smaller than theta_max")
         return self
 
 
@@ -207,6 +236,46 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail="Internal server error while processing parametric request",
+            ) from error
+
+    @application.post("/api/v1/polar")
+    def generate_polar_graph(request: PolarGraphRequest):
+        try:
+            result = polar_engine.generate_polar_coordinates(
+                r_equation=request.r_expression,
+                theta_min=request.theta_min,
+                theta_max=request.theta_max,
+                base_samples=request.samples,
+                adaptive=request.adaptive,
+            )
+
+            return {
+                "success": True,
+                "r_expression": result["r_equation"],
+                "adaptive": result["adaptive"],
+                "total_points": result["total_points"],
+                "coordinates": result["coordinates"],
+                "interval": result["interval"],
+                "domain": result["domain"],
+                "theta_discontinuities": result["theta_discontinuities"],
+                "theta_discontinuity_analysis": result[
+                    "theta_discontinuity_analysis"
+                ],
+                "sampling_metadata": result["sampling_metadata"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing polar request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing polar request",
             ) from error
 
     return application
