@@ -1,9 +1,10 @@
 import type {
   GraphResponsePayload,
+  ImplicitResponsePayload,
   ParametricResponsePayload,
 } from '../services/graphTypes'
 
-export type GraphMode = 'cartesian' | 'parametric'
+export type GraphMode = 'cartesian' | 'parametric' | 'implicit'
 
 export interface EquationItem {
   id: string
@@ -50,6 +51,23 @@ export interface ParametricPlotState {
   plottedXExpression: string | null
   plottedYExpression: string | null
   plottedSampling: SamplingConfig | null
+}
+
+export interface ImplicitBounds {
+  xMin: number
+  xMax: number
+  yMin: number
+  yMax: number
+}
+
+export interface ImplicitPlotState {
+  status: EquationPlotStatus
+  data: ImplicitResponsePayload | null
+  error: string | null
+  retryable?: boolean
+  plottedExpression: string | null
+  plottedBounds: ImplicitBounds | null
+  plottedResolution: number | null
 }
 
 export interface GraphInterval {

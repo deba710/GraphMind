@@ -21,15 +21,20 @@ import type {
 } from '../../types/workspace'
 import {
   buildDiscontinuityShapes,
+  buildImplicitPlotlyTraces,
   buildParametricPlotlyTraces,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
+  computeImplicitViewportRanges,
   computeInitialYRange,
   computeParametricViewportRanges,
 } from '../../utils/plotlyTransform'
 import { MathText } from '../common/MathText'
-import type { ParametricInputProps } from '../equation/EquationPanel'
+import type {
+  ImplicitInputProps,
+  ParametricInputProps,
+} from '../equation/EquationPanel'
 import {
   PlotlyCanvas,
   type PlotlyCanvasHandle,
@@ -42,6 +47,7 @@ interface GraphWorkspaceProps {
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
   parametric?: ParametricInputProps
+  implicit?: ImplicitInputProps
   connectionPhase: BackendConnectionPhase
   isPlotting: boolean
   hasRetryableError: boolean
@@ -89,6 +95,7 @@ export function GraphWorkspace({
   equations,
   plotStates,
   parametric,
+  implicit,
   connectionPhase,
   isPlotting,
   hasRetryableError,
@@ -103,6 +110,7 @@ export function GraphWorkspace({
   onRetry,
 }: GraphWorkspaceProps) {
   const isParametric = graphMode === 'parametric' && Boolean(parametric)
+  const isImplicit = graphMode === 'implicit' && Boolean(implicit)
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
   const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
@@ -131,35 +139,46 @@ export function GraphWorkspace({
 
   const parametricPlotState = parametric?.plotState
   const parametricData = isParametric ? parametricPlotState?.data ?? null : null
+  const implicitPlotState = implicit?.plotState
+  const implicitData = isImplicit ? implicitPlotState?.data ?? null : null
 
   const traces = useMemo(() => {
+    if (isImplicit) {
+      return implicitData ? buildImplicitPlotlyTraces(implicitData) : []
+    }
     if (isParametric) {
       return parametricData ? buildParametricPlotlyTraces(parametricData) : []
     }
     return buildPlotlyTraces(equations, plotStates)
-  }, [isParametric, parametricData, equations, plotStates])
+  }, [isImplicit, implicitData, isParametric, parametricData, equations, plotStates])
 
   const visibleResponses = useMemo(
     () =>
-      isParametric
+      isParametric || isImplicit
         ? []
         : equations
             .filter((eq) => eq.visible)
             .map((eq) => plotStates[eq.id]?.data)
             .filter((data): data is NonNullable<typeof data> => Boolean(data)),
-    [isParametric, equations, plotStates],
+    [isParametric, isImplicit, equations, plotStates],
   )
 
   const hasHiddenPlottedEquations = useMemo(
     () =>
       !isParametric &&
+      !isImplicit &&
       equations.some(
         (eq) => !eq.visible && plotStates[eq.id]?.status === 'success',
       ),
-    [isParametric, equations, plotStates],
+    [isParametric, isImplicit, equations, plotStates],
   )
 
   const plotErrors = useMemo(() => {
+    if (isImplicit) {
+      const err =
+        implicitPlotState?.status === 'error' ? implicitPlotState.error : null
+      return err ? [{ id: 'implicit', index: 1, error: err }] : []
+    }
     if (isParametric) {
       const err =
         parametricPlotState?.status === 'error'
@@ -177,7 +196,7 @@ export function GraphWorkspace({
         (item): item is { id: string; index: number; error: string } =>
           Boolean(item.error),
       )
-  }, [isParametric, parametricPlotState, equations, plotStates])
+  }, [isImplicit, implicitPlotState, isParametric, parametricPlotState, equations, plotStates])
 
   const parametricRanges = useMemo(
     () =>
@@ -185,31 +204,54 @@ export function GraphWorkspace({
     [isParametric, parametricData],
   )
 
+  const implicitRanges = useMemo(() => {
+    if (!isImplicit) return null
+    if (implicitData) return computeImplicitViewportRanges(implicitData)
+    if (implicit) {
+      return {
+        xRange: [implicit.bounds.xMin, implicit.bounds.xMax] as [number, number],
+        yRange: [implicit.bounds.yMin, implicit.bounds.yMax] as [number, number],
+      }
+    }
+    return null
+  }, [isImplicit, implicitData, implicit])
+
   const defaultXRange = useMemo<[number, number]>(
     () =>
-      isParametric && parametricRanges
-        ? parametricRanges.xRange
-        : [interval.xMin, interval.xMax],
-    [isParametric, parametricRanges, interval.xMin, interval.xMax],
+      isImplicit && implicitRanges
+        ? implicitRanges.xRange
+        : isParametric && parametricRanges
+          ? parametricRanges.xRange
+          : [interval.xMin, interval.xMax],
+    [isImplicit, implicitRanges, isParametric, parametricRanges, interval.xMin, interval.xMax],
   )
 
   const defaultYRange = useMemo<[number, number]>(
     () =>
-      isParametric && parametricRanges
-        ? parametricRanges.yRange
-        : computeInitialYRange(visibleResponses),
-    [isParametric, parametricRanges, visibleResponses],
+      isImplicit && implicitRanges
+        ? implicitRanges.yRange
+        : isParametric && parametricRanges
+          ? parametricRanges.yRange
+          : computeInitialYRange(visibleResponses),
+    [isImplicit, implicitRanges, isParametric, parametricRanges, visibleResponses],
   )
 
   const discontinuityShapes = useMemo(
-    () => (isParametric ? [] : buildDiscontinuityShapes(equations, plotStates)),
-    [isParametric, equations, plotStates],
+    () =>
+      isImplicit
+        ? []
+        : isParametric
+          ? []
+          : buildDiscontinuityShapes(equations, plotStates),
+    [isParametric, isImplicit, equations, plotStates],
   )
 
   const activeTInterval = parametric?.displayTInterval ?? interval
   const uiRevision = isParametric
     ? `parametric:${activeTInterval.xMin}:${activeTInterval.xMax}`
-    : `cartesian:${interval.xMin}:${interval.xMax}`
+    : isImplicit && implicitRanges
+      ? `implicit:${implicitRanges.xRange[0]}:${implicitRanges.xRange[1]}:${implicitRanges.yRange[0]}:${implicitRanges.yRange[1]}`
+      : `cartesian:${interval.xMin}:${interval.xMax}`
 
   const plotlyLayout = useMemo(
     () =>
@@ -217,17 +259,19 @@ export function GraphWorkspace({
         theme,
         interval,
         xRange: isParametric ? defaultXRange : undefined,
+        ...(isImplicit ? { xRange: defaultXRange } : {}),
         yRange: defaultYRange,
         viewOptions,
         compact: isCompactCanvas,
         uiRevision,
         shapes: discontinuityShapes,
-        equalAspectRatio: isParametric,
+        equalAspectRatio: isParametric || isImplicit,
       }),
     [
       theme,
       interval,
       isParametric,
+      isImplicit,
       defaultXRange,
       defaultYRange,
       viewOptions,
@@ -242,14 +286,18 @@ export function GraphWorkspace({
   const hasActivePlot = traces.length > 0
 
   const emptyGridInterval = isParametric ? { xMin: -10, xMax: 10 } : interval
-  const activeIntervalValid = isParametric
-    ? Boolean(parametric?.tValidation.isValid)
-    : isIntervalValid
-  const activeHasExpression = isParametric
-    ? Boolean(
-        parametric?.xExpression.trim() && parametric?.yExpression.trim(),
-      )
-    : hasExpression
+  const activeIntervalValid = isImplicit
+    ? Boolean(isIntervalValid && implicit?.yValidation.isValid)
+    : isParametric
+      ? Boolean(parametric?.tValidation.isValid)
+      : isIntervalValid
+  const activeHasExpression = isImplicit
+    ? Boolean(implicit?.expression.trim())
+    : isParametric
+      ? Boolean(
+          parametric?.xExpression.trim() && parametric?.yExpression.trim(),
+        )
+      : hasExpression
 
   const xTicks = useMemo(() => {
     if (!isParametric && !isIntervalValid) return [-10, -5, 0, 5, 10]
@@ -296,7 +344,11 @@ export function GraphWorkspace({
       <div className="graph-toolbar">
         <div>
           <p className="eyebrow">
-            {isParametric ? 'Parametric workspace' : 'Cartesian workspace'}
+            {isImplicit
+              ? 'Implicit workspace'
+              : isParametric
+                ? 'Parametric workspace'
+                : 'Cartesian workspace'}
           </p>
           <h2>Graph</h2>
         </div>

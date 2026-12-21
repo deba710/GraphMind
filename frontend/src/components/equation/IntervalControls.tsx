@@ -8,6 +8,7 @@ interface IntervalControlsProps {
   inputs: IntervalInputState
   validation: IntervalValidationResult
   heading?: string
+  headingId?: string
   minLabel?: string
   maxLabel?: string
   minAriaLabel?: string
@@ -20,6 +21,7 @@ export function IntervalControls({
   inputs,
   validation,
   heading = 'Graph interval',
+  headingId = 'interval-heading',
   minLabel = 'x min',
   maxLabel = 'x max',
   minAriaLabel = 'x minimum',
@@ -38,9 +40,9 @@ export function IntervalControls({
       : null
 
   return (
-    <section className="control-section" aria-labelledby="interval-heading">
+    <section className="control-section" aria-labelledby={headingId}>
       <div className="section-title-row">
-        <h2 id="interval-heading">{heading}</h2>
+        <h2 id={headingId}>{heading}</h2>
         {badgeTex ? (
           <span className="math-badge" aria-hidden="true">
             <MathText tex={badgeTex} />

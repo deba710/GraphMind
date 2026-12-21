@@ -6,8 +6,10 @@ import type {
   SamplingConfig,
 } from '../types/workspace'
 import { validateExpressionSyntax } from '../validation/expressionValidator'
+import { validateImplicitExpressionSyntax } from '../validation/implicitValidator'
 import { useEquations } from './useEquations'
 import { useGraphPlot } from './useGraphPlot'
+import { useImplicitPlot } from './useImplicitPlot'
 import { useIntervalState } from './useIntervalState'
 import { useParametricPlot } from './useParametricPlot'
 
@@ -49,6 +51,35 @@ export function useWorkspaceState() {
     [yExpression],
   )
 
+  const [implicitExpression, setImplicitExpression] = useState('')
+  const yIntervalState = useIntervalState({
+    defaultMin: '-10',
+    defaultMax: '10',
+    minLabel: 'y min',
+    maxLabel: 'y max',
+  })
+  const [implicitResolution, setImplicitResolution] = useState(150)
+
+  const implicitValidation = useMemo(
+    () => validateImplicitExpressionSyntax(implicitExpression),
+    [implicitExpression],
+  )
+
+  const implicitBounds = useMemo(
+    () => ({
+      xMin: intervalState.displayInterval.xMin,
+      xMax: intervalState.displayInterval.xMax,
+      yMin: yIntervalState.displayInterval.xMin,
+      yMax: yIntervalState.displayInterval.xMax,
+    }),
+    [
+      intervalState.displayInterval.xMin,
+      intervalState.displayInterval.xMax,
+      yIntervalState.displayInterval.xMin,
+      yIntervalState.displayInterval.xMax,
+    ],
+  )
+
   const [sampling, setSampling] = useState<SamplingConfig>({
     points: 500,
     adaptive: false,
@@ -78,6 +109,16 @@ export function useWorkspaceState() {
     isIntervalValid: tIntervalState.validation.isValid,
     sampling,
     isActive: graphMode === 'parametric',
+  })
+
+  const implicitPlot = useImplicitPlot({
+    expression: implicitExpression,
+    isExpressionValid: implicitValidation.status === 'valid',
+    bounds: implicitBounds,
+    isXIntervalValid: intervalState.validation.isValid,
+    isYIntervalValid: yIntervalState.validation.isValid,
+    resolution: implicitResolution,
+    isActive: graphMode === 'implicit',
   })
 
   const updateExpression = (id: string, expression: string) => {
@@ -115,6 +156,29 @@ export function useWorkspaceState() {
     setValidationNotice(null)
   }
 
+  const updateImplicitExpression = (value: string) => {
+    setImplicitExpression(value)
+    setValidationNotice(null)
+  }
+
+  const updateYMin = (value: string) => {
+    yIntervalState.updateXMinInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateYMax = (value: string) => {
+    yIntervalState.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateImplicitResolution = (value: number) => {
+    const clamped = Number.isNaN(value)
+      ? implicitResolution
+      : Math.min(400, Math.max(2, Math.round(value)))
+    setImplicitResolution(clamped)
+    setValidationNotice(null)
+  }
+
   const changeGraphMode = (nextMode: GraphMode) => {
     setGraphMode(nextMode)
     setValidationNotice(null)
@@ -149,11 +213,34 @@ export function useWorkspaceState() {
     tIntervalState.resetInterval()
     parametricPlot.resetPlot()
 
+    setImplicitExpression('')
+    yIntervalState.resetInterval()
+    setImplicitResolution(150)
+    implicitPlot.resetPlot()
+
     setSampling({ points: 500, adaptive: false })
     setValidationNotice(null)
   }
 
   const triggerGraph = () => {
+    if (graphMode === 'implicit') {
+      if (!intervalState.validation.isValid || !yIntervalState.validation.isValid) {
+        setValidationNotice('Fix the x and y viewing bounds before graphing')
+        return
+      }
+      if (implicitValidation.status === 'empty') {
+        setValidationNotice('Enter an implicit equation first')
+        return
+      }
+      if (implicitValidation.status === 'invalid') {
+        setValidationNotice('Fix implicit expression syntax errors before graphing')
+        return
+      }
+      setValidationNotice(null)
+      implicitPlot.plotNow()
+      return
+    }
+
     if (graphMode === 'parametric') {
       if (!tIntervalState.validation.isValid) {
         setValidationNotice('Fix the t interval bounds before graphing')
@@ -201,9 +288,11 @@ export function useWorkspaceState() {
   )
 
   const isPlotting =
-    graphMode === 'parametric'
-      ? parametricPlot.plotState.status === 'loading'
-      : isCartesianPlotting
+    graphMode === 'implicit'
+      ? implicitPlot.plotState.status === 'loading'
+      : graphMode === 'parametric'
+        ? parametricPlot.plotState.status === 'loading'
+        : isCartesianPlotting
 
   const plotSummary = useMemo(() => {
     let plottedVisibleCount = 0
@@ -236,17 +325,24 @@ export function useWorkspaceState() {
   }, [equationState.equations, graphPlot.plotStates])
 
   const activeConnectionPhase =
-    graphMode === 'parametric'
-      ? parametricPlot.connectionPhase
-      : graphPlot.connectionPhase
+    graphMode === 'implicit'
+      ? implicitPlot.connectionPhase
+      : graphMode === 'parametric'
+        ? parametricPlot.connectionPhase
+        : graphPlot.connectionPhase
 
   const activeHasRetryableError =
-    graphMode === 'parametric'
+    graphMode === 'implicit'
       ? Boolean(
-          parametricPlot.plotState.status === 'error' &&
-            parametricPlot.plotState.retryable,
+          implicitPlot.plotState.status === 'error' &&
+            implicitPlot.plotState.retryable,
         )
-      : plotSummary.hasRetryableError
+      : graphMode === 'parametric'
+        ? Boolean(
+            parametricPlot.plotState.status === 'error' &&
+              parametricPlot.plotState.retryable,
+          )
+        : plotSummary.hasRetryableError
 
   const statusMessage = useMemo(() => {
     if (validationNotice) return validationNotice
@@ -255,6 +351,23 @@ export function useWorkspaceState() {
         getConnectionPhaseLabel(activeConnectionPhase) ??
         'Calculating your graph...'
       )
+    }
+    if (graphMode === 'implicit') {
+      const iState = implicitPlot.plotState
+      if (iState.status === 'error' && iState.error) {
+        if (implicitPlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            iState.error ??
+            'Implicit graph request failed'
+          )
+        }
+        return iState.error
+      }
+      if (iState.status === 'success' && iState.data) {
+        return 'Plotted implicit curve'
+      }
+      return 'Ready'
     }
     if (graphMode === 'parametric') {
       const pState = parametricPlot.plotState
@@ -295,6 +408,8 @@ export function useWorkspaceState() {
     isPlotting,
     activeConnectionPhase,
     graphMode,
+    implicitPlot.plotState,
+    implicitPlot.connectionPhase,
     parametricPlot.plotState,
     parametricPlot.connectionPhase,
     graphPlot.connectionPhase,
@@ -302,6 +417,10 @@ export function useWorkspaceState() {
   ])
 
   const retryPlot = () => {
+    if (graphMode === 'implicit') {
+      implicitPlot.plotNow()
+      return
+    }
     if (graphMode === 'parametric') {
       parametricPlot.plotNow()
       return
@@ -337,6 +456,22 @@ export function useWorkspaceState() {
       updateYExpression: updateParametricY,
       updateTMin,
       updateTMax,
+    },
+    implicit: {
+      expression: implicitExpression,
+      validation: implicitValidation,
+      yMinInput: yIntervalState.xMinInput,
+      yMaxInput: yIntervalState.xMaxInput,
+      yValidation: yIntervalState.validation,
+      displayYInterval: yIntervalState.displayInterval,
+      bounds: implicitBounds,
+      resolution: implicitResolution,
+      plotState: implicitPlot.plotState,
+      connectionPhase: implicitPlot.connectionPhase,
+      updateExpression: updateImplicitExpression,
+      updateYMin,
+      updateYMax,
+      updateResolution: updateImplicitResolution,
     },
     sampling,
     viewOptions,

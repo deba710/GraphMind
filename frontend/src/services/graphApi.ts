@@ -1,6 +1,8 @@
 import type {
   GraphRequestPayload,
   GraphResponsePayload,
+  ImplicitRequestPayload,
+  ImplicitResponsePayload,
   ParametricRequestPayload,
   ParametricResponsePayload,
 } from './graphTypes'
@@ -210,6 +212,24 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function hasCoordinatesPayload(data: unknown): boolean {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      'coordinates' in data &&
+      Array.isArray(data.coordinates),
+  )
+}
+
+function hasPolylinesPayload(data: unknown): boolean {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      'polylines' in data &&
+      Array.isArray(data.polylines),
+  )
+}
+
 async function performSingleGraphRequest<TRequest, TResponse>(
   endpoint: string,
   payload: TRequest,
@@ -220,6 +240,7 @@ async function performSingleGraphRequest<TRequest, TResponse>(
     isBackendWarm: boolean
     onPhaseChange?: (phase: GraphRequestPhase) => void
     fetchImpl: typeof fetch
+    validateResponse?: (data: unknown) => boolean
   },
 ): Promise<TResponse> {
   const {
@@ -228,6 +249,7 @@ async function performSingleGraphRequest<TRequest, TResponse>(
     isBackendWarm,
     onPhaseChange,
     fetchImpl,
+    validateResponse = hasCoordinatesPayload,
   } = options
 
   const requestController = new AbortController()
@@ -331,12 +353,7 @@ async function performSingleGraphRequest<TRequest, TResponse>(
     )
   }
 
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    !('coordinates' in data) ||
-    !Array.isArray(data.coordinates)
-  ) {
+  if (!validateResponse(data)) {
     throw new GraphApiError('Malformed response from graph API.', 502, false)
   }
 
@@ -366,6 +383,7 @@ async function postGraphApi<TRequest, TResponse>(
   payload: TRequest,
   signal?: AbortSignal,
   options?: GraphApiRequestOptions,
+  validateResponse?: (data: unknown) => boolean,
 ): Promise<TResponse> {
   if (signal?.aborted) {
     throw createAbortError()
@@ -392,6 +410,7 @@ async function postGraphApi<TRequest, TResponse>(
           isBackendWarm: Boolean(options?.isBackendWarm),
           onPhaseChange: options?.onPhaseChange,
           fetchImpl,
+          validateResponse,
         },
       )
     } catch (error) {
@@ -450,6 +469,20 @@ export async function fetchParametricGraph(
     payload,
     signal,
     options,
+  )
+}
+
+export async function fetchImplicitGraph(
+  payload: ImplicitRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<ImplicitResponsePayload> {
+  return postGraphApi<ImplicitRequestPayload, ImplicitResponsePayload>(
+    '/api/v1/implicit',
+    payload,
+    signal,
+    options,
+    hasPolylinesPayload,
   )
 }
 
