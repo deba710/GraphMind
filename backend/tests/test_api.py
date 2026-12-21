@@ -982,3 +982,121 @@ def test_polar_budget_exhaustion_and_unexpected_exception(monkeypatch):
     assert err_resp.status_code == 500
     assert err_resp.json() == {"detail": "Internal server error while processing polar request"}
     assert "Sensitive polar internal failure" not in err_resp.text
+
+
+def test_implicit_circle_endpoint_and_defaults():
+    response = client.post(
+        "/api/v1/implicit",
+        json={"expression": "x^2+y^2=25"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert data["expression"] == "x^2+y^2=25"
+    assert data["normalized_equation"] == "(x^2+y^2) - (25) = 0"
+    assert data["bounds"] == {
+        "x_min": -10.0,
+        "x_max": 10.0,
+        "y_min": -10.0,
+        "y_max": 10.0,
+    }
+    assert data["resolution"] == 150
+    assert len(data["polylines"]) == 1
+    loop = data["polylines"][0]
+    assert loop[0] == loop[-1]
+    assert data["total_segments"] > 0
+    assert data["total_points"] == data["total_segments"] + 1
+    assert data["metadata"]["method"] == "marching_squares"
+    assert data["metadata"]["evaluations_used"] >= 150 * 150
+    assert data["metadata"]["is_complete"] is True
+    assert data["metadata"]["budget_exhausted"] is False
+
+
+def test_implicit_hyperbola_and_xy_branches():
+    hyp = client.post(
+        "/api/v1/implicit",
+        json={
+            "expression": "x^2 - y^2 = 4",
+            "x_min": -6.0,
+            "x_max": 6.0,
+            "y_min": -6.0,
+            "y_max": 6.0,
+            "resolution": 60,
+        },
+    )
+    assert hyp.status_code == 200
+    h_data = hyp.json()
+    assert len(h_data["polylines"]) == 2
+    assert h_data["resolution"] == 60
+
+    rect_hyp = client.post(
+        "/api/v1/implicit",
+        json={
+            "expression": "xy = 1",
+            "x_min": -5.0,
+            "x_max": 5.0,
+            "y_min": -5.0,
+            "y_max": 5.0,
+            "resolution": 60,
+        },
+    )
+    assert rect_hyp.status_code == 200
+    r_data = rect_hyp.json()
+    assert len(r_data["polylines"]) == 2
+    assert r_data["metadata"]["is_complete"] is True
+
+
+def test_implicit_invalid_expressions_bounds_and_types():
+    for bad_expr in (
+        "x = y = 1",
+        "x^2 + y^2 =",
+        "unknown + x",
+        "t + x",
+        "import os",
+        "x.__class__",
+    ):
+        resp = client.post("/api/v1/implicit", json={"expression": bad_expr})
+        assert resp.status_code == 400
+
+    for bad_payload in (
+        {},
+        {"expression": ""},
+        {"expression": "   "},
+        {"expression": "x+" * 251 + "y"},
+        {"expression": "x^2 + y^2 = 25", "x_min": 2.0, "x_max": 2.0},
+        {"expression": "x^2 + y^2 = 25", "x_min": 5.0, "x_max": -5.0},
+        {"expression": "x^2 + y^2 = 25", "y_min": 3.0, "y_max": 3.0},
+        {"expression": "x^2 + y^2 = 25", "y_min": 4.0, "y_max": -4.0},
+        {"expression": "x^2 + y^2 = 25", "x_min": "nan", "x_max": 5.0},
+        {"expression": "x^2 + y^2 = 25", "y_min": -5.0, "y_max": "inf"},
+        {"expression": "x^2 + y^2 = 25", "resolution": 1},
+        {"expression": "x^2 + y^2 = 25", "resolution": 401},
+        {"expression": "x^2 + y^2 = 25", "resolution": "abc"},
+        {"expression": "x^2 + y^2 = 25", "x_min": "abc"},
+    ):
+        resp = client.post("/api/v1/implicit", json=bad_payload)
+        assert resp.status_code == 422
+
+
+def test_implicit_budget_exhaustion_and_unexpected_exception(monkeypatch):
+    from engine.implicit_engine import implicit_engine
+
+    monkeypatch.setattr(implicit_engine, "MAX_SEGMENTS", 6)
+    limited = client.post(
+        "/api/v1/implicit",
+        json={"expression": "x^2 + y^2 = 25", "resolution": 40},
+    )
+    assert limited.status_code == 200
+    l_data = limited.json()
+    assert l_data["total_segments"] <= 6
+    assert l_data["metadata"]["is_complete"] is False
+    assert l_data["metadata"]["budget_exhausted"] is True
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("Sensitive implicit internal failure")
+
+    monkeypatch.setattr(implicit_engine, "generate", boom)
+    err_resp = client.post("/api/v1/implicit", json={"expression": "x^2 + y^2 = 25"})
+    assert err_resp.status_code == 500
+    assert err_resp.json() == {"detail": "Internal server error while processing implicit request"}
+    assert "Sensitive implicit internal failure" not in err_resp.text

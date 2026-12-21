@@ -3,6 +3,7 @@ import type { Theme } from '../hooks/useTheme'
 import type {
   GraphCoordinatePoint,
   GraphResponsePayload,
+  ImplicitResponsePayload,
   ParametricCoordinatePoint,
   ParametricDiscontinuity,
   ParametricResponsePayload,
@@ -821,5 +822,93 @@ export function buildPlotlyConfig(): Partial<Config> {
     displayModeBar: false,
     displaylogo: false,
     doubleClick: 'reset',
+  }
+}
+
+export function buildImplicitPlotlyTraces(
+  data: ImplicitResponsePayload,
+  options?: { color?: string; name?: string },
+): Data[] {
+  if (!data || !Array.isArray(data.polylines) || data.polylines.length === 0) {
+    return []
+  }
+
+  const x: (number | null)[] = []
+  const y: (number | null)[] = []
+
+  for (const polyline of data.polylines) {
+    if (!Array.isArray(polyline) || polyline.length === 0) {
+      continue
+    }
+
+    let addedInBranch = false
+    for (const point of polyline) {
+      if (
+        !Array.isArray(point) ||
+        point.length < 2 ||
+        !Number.isFinite(point[0]) ||
+        !Number.isFinite(point[1])
+      ) {
+        if (addedInBranch && x[x.length - 1] !== null) {
+          x.push(null)
+          y.push(null)
+          addedInBranch = false
+        }
+        continue
+      }
+
+      x.push(point[0])
+      y.push(point[1])
+      addedInBranch = true
+    }
+
+    if (addedInBranch && x[x.length - 1] !== null) {
+      x.push(null)
+      y.push(null)
+    }
+  }
+
+  while (x.length > 0 && x[x.length - 1] === null) {
+    x.pop()
+    y.pop()
+  }
+
+  if (x.length === 0) {
+    return []
+  }
+
+  const color = options?.color ?? '#0f766e'
+  const label = options?.name ?? data.expression
+
+  return [
+    {
+      type: 'scatter',
+      mode: 'lines',
+      name: label,
+      x,
+      y,
+      connectgaps: false,
+      line: {
+        color,
+        width: 2.5,
+      },
+      hovertemplate: 'x: %{x:.4f}<br>y: %{y:.4f}<extra>%{fullData.name}</extra>',
+    },
+  ]
+}
+
+export function computeImplicitViewportRanges(data: ImplicitResponsePayload): {
+  xRange: [number, number]
+  yRange: [number, number]
+} {
+  const b = data.bounds
+  const xMin = Number.isFinite(b?.x_min) ? b.x_min : -10
+  const xMax = Number.isFinite(b?.x_max) ? b.x_max : 10
+  const yMin = Number.isFinite(b?.y_min) ? b.y_min : -10
+  const yMax = Number.isFinite(b?.y_max) ? b.y_max : 10
+
+  return {
+    xRange: xMin < xMax ? [xMin, xMax] : [-10, 10],
+    yRange: yMin < yMax ? [yMin, yMax] : [-10, 10],
   }
 }

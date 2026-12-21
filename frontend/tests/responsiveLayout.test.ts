@@ -37,7 +37,7 @@ describe('mobile viewport and responsive layout rules', () => {
   })
 
   it('includes accessible mode-selector styles and resets parametric editor indentation', () => {
-    assert.match(INDEX_CSS, /\.mode-selector\s*\{/)
+    assert.match(INDEX_CSS, /\.mode-selector\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/)
     assert.match(INDEX_CSS, /\.mode-selector-button:focus-visible\s*\{/)
     assert.match(INDEX_CSS, /\.parametric-editor \.equation-error/)
   })

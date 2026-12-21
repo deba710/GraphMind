@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
+from engine.implicit_engine import implicit_engine
 from engine.parametric_engine import parametric_engine
 from engine.polar_engine import polar_engine
 
@@ -115,6 +116,41 @@ class PolarGraphRequest(BaseModel):
     def validate_theta_interval_order(self) -> "PolarGraphRequest":
         if self.theta_min >= self.theta_max:
             raise ValueError("theta_min must be smaller than theta_max")
+        return self
+
+
+class ImplicitGraphRequest(BaseModel):
+    expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    x_min: float = -10.0
+    x_max: float = 10.0
+    y_min: float = -10.0
+    y_max: float = 10.0
+    resolution: int = Field(
+        default=implicit_engine.DEFAULT_RESOLUTION,
+        ge=implicit_engine.MIN_RESOLUTION,
+        le=implicit_engine.MAX_RESOLUTION,
+    )
+
+    @field_validator("expression")
+    @classmethod
+    def validate_implicit_expression_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expression cannot be empty")
+        return value
+
+    @field_validator("x_min", "x_max", "y_min", "y_max")
+    @classmethod
+    def validate_finite_implicit_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_implicit_bounds_order(self) -> "ImplicitGraphRequest":
+        if self.x_min >= self.x_max:
+            raise ValueError("x_min must be smaller than x_max")
+        if self.y_min >= self.y_max:
+            raise ValueError("y_min must be smaller than y_max")
         return self
 
 
@@ -276,6 +312,44 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail="Internal server error while processing polar request",
+            ) from error
+
+    @application.post("/api/v1/implicit")
+    def generate_implicit_graph(request: ImplicitGraphRequest):
+        try:
+            result = implicit_engine.generate(
+                expression=request.expression,
+                x_min=request.x_min,
+                x_max=request.x_max,
+                y_min=request.y_min,
+                y_max=request.y_max,
+                resolution=request.resolution,
+            )
+
+            return {
+                "success": True,
+                "expression": result["expression"],
+                "normalized_equation": result["normalized_equation"],
+                "bounds": result["bounds"],
+                "resolution": result["resolution"],
+                "polylines": result["polylines"],
+                "total_segments": result["total_segments"],
+                "total_points": result["total_points"],
+                "metadata": result["metadata"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing implicit request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing implicit request",
             ) from error
 
     return application

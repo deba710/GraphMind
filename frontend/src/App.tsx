@@ -43,6 +43,21 @@ function App() {
           onUpdateTMin: workspace.parametric.updateTMin,
           onUpdateTMax: workspace.parametric.updateTMax,
         }}
+        implicit={{
+          expression: workspace.implicit.expression,
+          validation: workspace.implicit.validation,
+          yMinInput: workspace.implicit.yMinInput,
+          yMaxInput: workspace.implicit.yMaxInput,
+          yValidation: workspace.implicit.yValidation,
+          displayYInterval: workspace.implicit.displayYInterval,
+          bounds: workspace.implicit.bounds,
+          resolution: workspace.implicit.resolution,
+          plotState: workspace.implicit.plotState,
+          onChangeExpression: workspace.implicit.updateExpression,
+          onUpdateYMin: workspace.implicit.updateYMin,
+          onUpdateYMax: workspace.implicit.updateYMax,
+          onUpdateResolution: workspace.implicit.updateResolution,
+        }}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
         hasNonEmptyEquation={workspace.hasNonEmptyEquation}

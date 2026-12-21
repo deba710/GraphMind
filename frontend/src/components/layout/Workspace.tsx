@@ -13,6 +13,7 @@ import type {
 import { AnalysisPanel } from '../analysis/AnalysisPanel'
 import {
   EquationPanel,
+  type ImplicitInputProps,
   type ParametricInputProps,
 } from '../equation/EquationPanel'
 import { GraphWorkspace } from '../graph/GraphWorkspace'
@@ -31,6 +32,7 @@ interface WorkspaceProps {
   intervalValidation: IntervalValidationResult
   displayInterval: GraphInterval
   parametric: ParametricInputProps
+  implicit: ImplicitInputProps
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
   hasNonEmptyEquation: boolean
@@ -66,6 +68,7 @@ export function Workspace({
   intervalValidation,
   displayInterval,
   parametric,
+  implicit,
   sampling,
   viewOptions,
   hasNonEmptyEquation,
@@ -101,6 +104,7 @@ export function Workspace({
           intervalInputs={intervalInputs}
           intervalValidation={intervalValidation}
           parametric={parametric}
+          implicit={implicit}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}
@@ -125,6 +129,7 @@ export function Workspace({
           equations={equations}
           plotStates={plotStates}
           parametric={parametric}
+          implicit={implicit}
           connectionPhase={connectionPhase}
           isPlotting={isPlotting}
           hasRetryableError={hasRetryableError}
@@ -147,7 +152,9 @@ export function Workspace({
           equations={equations}
           plotStates={plotStates}
           parametric={parametric}
+          implicit={implicit}
           sampling={sampling}
+          isXIntervalValid={intervalValidation.isValid}
         />
       </aside>
     </main>

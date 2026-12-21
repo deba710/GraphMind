@@ -19,14 +19,19 @@ import {
   formatDiscontinuityDetail,
   formatDomainBoundary,
   formatDomainResult,
+  formatImplicitSummary,
   formatNumericValue,
   formatParametricCoordinateSummary,
   formatParametricDiscontinuity,
   formatParametricDomains,
   formatParametricSamplingMetadata,
 } from '../../utils/analysisFormat'
+import { isImplicitAnalysisStale } from '../../utils/implicitState'
 import { isParametricAnalysisStale } from '../../utils/parametricState'
-import type { ParametricInputProps } from '../equation/EquationPanel'
+import type {
+  ImplicitInputProps,
+  ParametricInputProps,
+} from '../equation/EquationPanel'
 import { AnalysisSection } from './AnalysisSection'
 
 interface AnalysisPanelProps {
@@ -35,6 +40,8 @@ interface AnalysisPanelProps {
   equations: ValidatedEquation[]
   plotStates: Record<string, EquationPlotState>
   parametric?: ParametricInputProps
+  implicit?: ImplicitInputProps
+  isXIntervalValid?: boolean
   sampling?: SamplingConfig
 }
 
@@ -44,9 +51,12 @@ export function AnalysisPanel({
   equations,
   plotStates,
   parametric,
+  implicit,
+  isXIntervalValid = true,
   sampling,
 }: AnalysisPanelProps) {
   const isParametric = graphMode === 'parametric' && Boolean(parametric)
+  const isImplicit = graphMode === 'implicit' && Boolean(implicit)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const [selectedEquationId, setSelectedEquationId] = useState<string | null>(
     null,
@@ -205,7 +215,58 @@ export function AnalysisPanel({
     [activeParametricData],
   )
 
+  const implicitPlotState = implicit?.plotState
+  const hasImplicitExpression = Boolean(implicit?.expression.trim())
+
+  const isImplicitStale = useMemo(() => {
+    if (!isImplicit || !implicit) {
+      return false
+    }
+    return isImplicitAnalysisStale({
+      plotState: implicitPlotState,
+      expression: implicit.expression,
+      bounds: implicit.bounds,
+      isXIntervalValid,
+      isYIntervalValid: implicit.yValidation.isValid,
+      resolution: implicit.resolution,
+    })
+  }, [isImplicit, implicit, implicitPlotState, isXIntervalValid])
+
+  const activeImplicitData =
+    isImplicit &&
+    implicitPlotState?.status === 'success' &&
+    implicitPlotState.data &&
+    !isImplicitStale
+      ? implicitPlotState.data
+      : null
+
+  const implicitSummary = useMemo(
+    () => (activeImplicitData ? formatImplicitSummary(activeImplicitData) : null),
+    [activeImplicitData],
+  )
+
   const statusBadge = useMemo(() => {
+    if (isImplicit) {
+      if (!hasImplicitExpression) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (implicitPlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (implicitPlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isImplicitStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (activeImplicitData) {
+        if (!activeImplicitData.metadata.is_complete) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
     if (isParametric) {
       if (!hasParametricExpression) {
         return { label: 'Waiting', variant: 'neutral' as const }
@@ -256,6 +317,11 @@ export function AnalysisPanel({
     }
     return { label: 'Standby', variant: 'neutral' as const }
   }, [
+    isImplicit,
+    hasImplicitExpression,
+    implicitPlotState?.status,
+    isImplicitStale,
+    activeImplicitData,
     isParametric,
     hasParametricExpression,
     parametricPlotState?.status,
@@ -274,6 +340,25 @@ export function AnalysisPanel({
   ])
 
   const unavailableMessage = useMemo(() => {
+    if (isImplicit) {
+      if (!hasImplicitExpression) {
+        return null
+      }
+      if (implicitPlotState?.status === 'loading') {
+        return 'Evaluating implicit 2D contour grid...'
+      }
+      if (implicitPlotState?.status === 'error') {
+        const errorText =
+          implicitPlotState.error ?? 'Implicit evaluation failed.'
+        return implicitPlotState.data
+          ? `${errorText} Showing the last successful graph.`
+          : errorText
+      }
+      if (isImplicitStale) {
+        return 'Implicit inputs changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
     if (isParametric) {
       if (!hasParametricExpression) {
         return null
@@ -307,6 +392,10 @@ export function AnalysisPanel({
     }
     return null
   }, [
+    isImplicit,
+    hasImplicitExpression,
+    implicitPlotState,
+    isImplicitStale,
     isParametric,
     hasParametricExpression,
     parametricPlotState,
@@ -317,10 +406,16 @@ export function AnalysisPanel({
     isStale,
   ])
 
-  const activeErrorNotice = isParametric
-    ? parametricPlotState?.status === 'error'
-    : activePlotState?.status === 'error'
-  const activeWarnNotice = isParametric ? isParametricStale : isStale
+  const activeErrorNotice = isImplicit
+    ? implicitPlotState?.status === 'error'
+    : isParametric
+      ? parametricPlotState?.status === 'error'
+      : activePlotState?.status === 'error'
+  const activeWarnNotice = isImplicit
+    ? isImplicitStale
+    : isParametric
+      ? isParametricStale
+      : isStale
 
   return (
     <div className="panel-content analysis-panel">
@@ -354,7 +449,7 @@ export function AnalysisPanel({
         </div>
       </div>
 
-      {!isParametric && nonEmptyEquations.length > 1 && (
+      {!isImplicit && !isParametric && nonEmptyEquations.length > 1 && (
         <div
           className="analysis-equation-tabs"
           role="tablist"
@@ -402,7 +497,100 @@ export function AnalysisPanel({
       <div
         className={`analysis-sections-grid ${isMobileExpanded ? '' : 'analysis-sections-grid--mobile-collapsed'}`}
       >
-        {isParametric ? (
+        {isImplicit ? (
+          <>
+            <AnalysisSection
+              title="Implicit Equation"
+              icon={<Compass size={14} />}
+              emptyLabel="Normalized equation F(x, y) = 0 and viewing bounds will appear here."
+            >
+              {implicitSummary ? (
+                <div className="analysis-card-stack">
+                  <div className="analysis-value-box">
+                    <span className="analysis-mono-value">
+                      {implicitSummary.normalizedEquation}
+                    </span>
+                  </div>
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Viewing bounds</dt>
+                      <dd>{implicitSummary.boundsLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Grid resolution</dt>
+                      <dd>{implicitSummary.resolutionLabel}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Contours & Branches"
+              icon={<Crosshair size={14} />}
+              emptyLabel="Polyline branch, segment, and point counts will appear here."
+            >
+              {implicitSummary ? (
+                <dl className="analysis-metrics">
+                  <div>
+                    <dt>Branches</dt>
+                    <dd>{implicitSummary.branchCount}</dd>
+                  </div>
+                  <div>
+                    <dt>Total segments</dt>
+                    <dd>{implicitSummary.totalSegments}</dd>
+                  </div>
+                  <div>
+                    <dt>Total points</dt>
+                    <dd>{implicitSummary.totalPoints}</dd>
+                  </div>
+                  <div>
+                    <dt>Rejected pole edges</dt>
+                    <dd>{implicitSummary.rejectedCandidates}</dd>
+                  </div>
+                </dl>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Computation & Budget"
+              icon={<Activity size={14} />}
+              emptyLabel="Grid evaluation counts and completeness status will appear here."
+            >
+              {implicitSummary && activeImplicitData ? (
+                <div className="analysis-card-stack">
+                  {!activeImplicitData.metadata.is_complete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {implicitSummary.statusLabel}
+                        </div>
+                        <div className="analysis-subnote">
+                          {implicitSummary.statusDetail}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Method</dt>
+                      <dd>Marching Squares</dd>
+                    </div>
+                    <div>
+                      <dt>Evaluations</dt>
+                      <dd>{implicitSummary.evaluationsLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Status</dt>
+                      <dd>{implicitSummary.statusLabel}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : isParametric ? (
           <>
             <AnalysisSection
               title="Parameter Domains"

@@ -1,4 +1,5 @@
 import type {
+  ImplicitResponsePayload,
   ParametricDiscontinuity,
   ParametricDomainResult,
   ParametricResponsePayload,
@@ -554,5 +555,72 @@ export function formatParametricCoordinateSummary(
       minY !== null && maxY !== null
         ? `${formatNumericValue(minY)} to ${formatNumericValue(maxY)}`
         : 'No finite samples',
+  }
+}
+
+export interface FormattedImplicitSummary {
+  normalizedEquation: string
+  boundsLabel: string
+  resolutionLabel: string
+  branchCount: number
+  totalSegments: number
+  totalPoints: number
+  evaluationsLabel: string
+  statusLabel: string
+  statusDetail: string
+  rejectedCandidates: number
+}
+
+export function formatImplicitSummary(
+  data: ImplicitResponsePayload,
+): FormattedImplicitSummary {
+  const bounds = data.bounds
+  const hasValidBounds =
+    Number.isFinite(bounds?.x_min) &&
+    Number.isFinite(bounds?.x_max) &&
+    Number.isFinite(bounds?.y_min) &&
+    Number.isFinite(bounds?.y_max)
+
+  const boundsLabel = hasValidBounds
+    ? `x ∈ [${formatNumericValue(bounds.x_min)}, ${formatNumericValue(bounds.x_max)}], y ∈ [${formatNumericValue(bounds.y_min)}, ${formatNumericValue(bounds.y_max)}]`
+    : 'Unavailable'
+
+  const meta = data.metadata
+  const isComplete = Boolean(meta?.is_complete)
+  const budgetExhausted = Boolean(meta?.budget_exhausted)
+
+  let statusLabel = 'Complete'
+  let statusDetail = 'Contour extraction completed within configured budgets.'
+  if (budgetExhausted) {
+    statusLabel = 'Budget limit reached'
+    statusDetail =
+      meta?.stop_reasons?.length > 0
+        ? `Stopped early: ${meta.stop_reasons.join(', ')}.`
+        : 'Contour extraction reached a computational budget limit.'
+  } else if (!isComplete) {
+    statusLabel = 'Incomplete'
+    statusDetail = 'Contour extraction could not be verified as complete.'
+  }
+
+  const evals =
+    typeof meta?.evaluations_used === 'number'
+      ? meta.evaluations_used.toLocaleString()
+      : '0'
+  const maxEvals =
+    typeof meta?.max_evaluations === 'number'
+      ? meta.max_evaluations.toLocaleString()
+      : '—'
+
+  return {
+    normalizedEquation: data.normalized_equation || data.expression,
+    boundsLabel,
+    resolutionLabel: `${data.resolution} × ${data.resolution}`,
+    branchCount: Array.isArray(data.polylines) ? data.polylines.length : 0,
+    totalSegments: data.total_segments ?? 0,
+    totalPoints: data.total_points ?? 0,
+    evaluationsLabel: `${evals} / ${maxEvals}`,
+    statusLabel,
+    statusDetail,
+    rejectedCandidates: meta?.rejected_candidates ?? 0,
   }
 }

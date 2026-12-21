@@ -93,3 +93,45 @@ export interface ParametricResponsePayload {
   t_discontinuity_analysis: DiscontinuityAnalysisMetadata
   sampling_metadata: ParametricSamplingMetadata
 }
+
+export interface ImplicitRequestPayload {
+  expression: string
+  x_min: number
+  x_max: number
+  y_min: number
+  y_max: number
+  resolution: number
+}
+
+export interface ImplicitMetadata {
+  method: 'marching_squares' | string
+  grid_evaluations: number
+  refinement_evaluations: number
+  evaluations_used: number
+  max_evaluations: number
+  max_refinement_evaluations: number
+  max_segments: number
+  max_points: number
+  max_resolution: number
+  is_complete: boolean
+  budget_exhausted: boolean
+  rejected_candidates: number
+  stop_reasons: string[]
+}
+
+export interface ImplicitResponsePayload {
+  success: boolean
+  expression: string
+  normalized_equation: string
+  bounds: {
+    x_min: number
+    x_max: number
+    y_min: number
+    y_max: number
+  }
+  resolution: number
+  polylines: [number, number][][]
+  total_segments: number
+  total_points: number
+  metadata: ImplicitMetadata
+}
