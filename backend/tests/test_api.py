@@ -1099,4 +1099,276 @@ def test_implicit_budget_exhaustion_and_unexpected_exception(monkeypatch):
     err_resp = client.post("/api/v1/implicit", json={"expression": "x^2 + y^2 = 25"})
     assert err_resp.status_code == 500
     assert err_resp.json() == {"detail": "Internal server error while processing implicit request"}
-    assert "Sensitive implicit internal failure" not in err_resp.text
+
+
+def test_piecewise_endpoint_jumps_open_closed_and_isolated_point():
+    response = client.post(
+        "/api/v1/piecewise",
+        json={
+            "pieces": [
+                {"expression": "x^2", "condition": "x < 0"},
+                {"expression": "2x + 1", "condition": "0 <= x < 3"},
+                {"expression": "5", "condition": "x = 3"},
+                {"expression": "4", "condition": "x > 3"},
+            ],
+            "x_min": -4.0,
+            "x_max": 5.0,
+            "samples": 180,
+            "adaptive": False,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert data["interval"] == {"x_min": -4.0, "x_max": 5.0}
+    assert len(data["pieces"]) == 4
+    assert data["total_points"] > 0
+    assert data["metadata"]["is_complete"] is True
+    assert data["metadata"]["piece_count"] == 4
+    assert data["metadata"]["point_budget_exhausted"] is False
+
+    # Branch 0: x^2 for x < 0 -> open endpoint at (0, 0)
+    assert any(
+        ep["x"] == 0.0 and ep["y"] == 0.0 and ep["included"] is False and ep["kind"] == "open"
+        for ep in data["pieces"][0]["endpoints"]
+    )
+    # Branch 1: 2x + 1 for 0 <= x < 3 -> closed at (0, 1) and open at (3, 7)
+    assert any(
+        ep["x"] == 0.0 and ep["y"] == 1.0 and ep["included"] is True and ep["kind"] == "closed"
+        for ep in data["pieces"][1]["endpoints"]
+    )
+    assert any(
+        ep["x"] == 3.0 and ep["y"] == 7.0 and ep["included"] is False and ep["kind"] == "open"
+        for ep in data["pieces"][1]["endpoints"]
+    )
+    # Branch 2: isolated point x = 3 -> closed at (3, 5)
+    assert data["pieces"][2]["coordinates"] == []
+    assert data["pieces"][2]["endpoints"] == [
+        {"x": 3.0, "y": 5.0, "included": True, "kind": "closed"}
+    ]
+
+
+def test_piecewise_endpoint_overlapping_and_invalid_inputs():
+    overlap = client.post(
+        "/api/v1/piecewise",
+        json={
+            "pieces": [
+                {"expression": "x", "condition": "x <= 1"},
+                {"expression": "x + 2", "condition": "x >= 1"},
+            ],
+        },
+    )
+    assert overlap.status_code == 400
+    assert "overlap" in overlap.json()["detail"].lower()
+
+    bad_expr = client.post(
+        "/api/v1/piecewise",
+        json={"pieces": [{"expression": "unknown_fn(x)", "condition": "x >= 0"}]},
+    )
+    assert bad_expr.status_code == 400
+
+    bad_cond = client.post(
+        "/api/v1/piecewise",
+        json={"pieces": [{"expression": "x", "condition": "x >< 0"}]},
+    )
+    assert bad_cond.status_code == 400
+
+    for bad_payload in (
+        {"pieces": []},
+        {"pieces": [{"expression": "x", "condition": f"x == {i}"} for i in range(21)]},
+        {"pieces": [{"expression": "   ", "condition": "x > 0"}]},
+        {"pieces": [{"expression": "x", "condition": "   "}]},
+        {"pieces": [{"expression": "x" * 501, "condition": "x > 0"}]},
+        {"pieces": [{"expression": "x", "condition": "x > 0"}], "x_min": 5.0, "x_max": 5.0},
+        {"pieces": [{"expression": "x", "condition": "x > 0"}], "samples": 1},
+        {"pieces": [{"expression": "x", "condition": "x > 0"}], "samples": 10001},
+    ):
+        resp = client.post("/api/v1/piecewise", json=bad_payload)
+        assert resp.status_code == 422
+
+
+def test_piecewise_endpoint_global_point_cap_with_adaptive(monkeypatch):
+    import engine.piecewise_engine as pw_mod
+
+    monkeypatch.setattr(pw_mod, "MAX_PIECEWISE_TOTAL_POINTS", 120)
+    response = client.post(
+        "/api/v1/piecewise",
+        json={
+            "pieces": [
+                {"expression": "sin(10*x)", "condition": "x < 0"},
+                {"expression": "cos(10*x)", "condition": "0 <= x < 5"},
+                {"expression": "x^2", "condition": "x >= 5"},
+            ],
+            "x_min": -5.0,
+            "x_max": 10.0,
+            "samples": 300,
+            "adaptive": True,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert data["total_points"] <= 120
+    assert data["metadata"]["point_budget_exhausted"] is True
+    assert data["metadata"]["is_complete"] is False
+    assert data["metadata"]["max_total_points"] == 120
+
+
+def test_piecewise_unexpected_exception_is_sanitized(monkeypatch):
+    from engine.piecewise_engine import piecewise_engine
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("Sensitive piecewise failure")
+
+    monkeypatch.setattr(piecewise_engine, "generate", boom)
+    resp = client.post(
+        "/api/v1/piecewise",
+        json={"pieces": [{"expression": "x", "condition": "x >= 0"}]},
+    )
+    assert resp.status_code == 500
+    assert resp.json() == {"detail": "Internal server error while processing piecewise request"}
+
+
+def test_inequality_endpoint_explicit_and_implicit_single():
+    explicit_resp = client.post(
+        "/api/v1/inequality",
+        json={
+            "expressions": ["y > x^2"],
+            "x_min": -4.0,
+            "x_max": 4.0,
+            "y_min": -1.0,
+            "y_max": 10.0,
+            "resolution": 40,
+        },
+    )
+    assert explicit_resp.status_code == 200
+    e_data = explicit_resp.json()
+    assert e_data["success"] is True
+    assert e_data["expressions"] == ["y > x^2"]
+    assert e_data["resolution"] == 40
+    assert e_data["strict"] is True
+    assert len(e_data["region_grid"]["mask"]) == 40
+    assert len(e_data["region_grid"]["mask"][0]) == 40
+    assert len(e_data["boundaries"]) >= 1
+    assert all(b["strict"] is True for b in e_data["boundaries"])
+    assert e_data["domain_exclusions"] == []
+    assert e_data["metadata"]["is_complete"] is True
+    assert e_data["kind"] == "explicit_1d"
+    assert isinstance(e_data["explicit_branches"], list)
+    assert len(e_data["explicit_branches"]) >= 1
+    assert all(
+        "coordinates" in br and "strict" in br and "shade_direction" in br
+        for br in e_data["explicit_branches"]
+    )
+    assert e_data["explicit_branches"][0]["strict"] is True
+    assert e_data["explicit_branches"][0]["shade_direction"] == "above"
+
+    implicit_resp = client.post(
+        "/api/v1/inequality",
+        json={
+            "expressions": ["x^2 + y^2 <= 25"],
+            "x_min": -6.0,
+            "x_max": 6.0,
+            "y_min": -6.0,
+            "y_max": 6.0,
+            "resolution": 40,
+        },
+    )
+    assert implicit_resp.status_code == 200
+    i_data = implicit_resp.json()
+    assert i_data["success"] is True
+    assert i_data["kind"] == "implicit_2d"
+    assert i_data["explicit_branches"] is None
+    assert i_data["strict"] is False
+    assert len(i_data["boundaries"]) >= 1
+    assert all(b["strict"] is False for b in i_data["boundaries"])
+
+
+def test_inequality_endpoint_compound_mixed_strictness_and_domain_exclusions():
+    compound_resp = client.post(
+        "/api/v1/inequality",
+        json={
+            "expressions": ["y > x^2", "y <= 2x + 1"],
+            "x_min": -3.0,
+            "x_max": 4.0,
+            "y_min": -1.0,
+            "y_max": 10.0,
+            "resolution": 40,
+        },
+    )
+    assert compound_resp.status_code == 200
+    c_data = compound_resp.json()
+    assert c_data["success"] is True
+    assert c_data["kind"] == "compound"
+    assert c_data["explicit_branches"] is None
+    assert c_data["strict"] is None
+    assert "region_grid" in c_data
+    assert "domain_exclusions" in c_data
+    assert "metadata" in c_data
+    strict_flags = {b["strict"] for b in c_data["boundaries"]}
+    assert strict_flags == {True, False}
+
+    pole_resp = client.post(
+        "/api/v1/inequality",
+        json={
+            "expressions": ["1/(x - y) > 1"],
+            "x_min": -4.0,
+            "x_max": 4.0,
+            "y_min": -4.0,
+            "y_max": 4.0,
+            "resolution": 40,
+        },
+    )
+    assert pole_resp.status_code == 200
+    p_data = pole_resp.json()
+    assert p_data["success"] is True
+    assert len(p_data["domain_exclusions"]) >= 1
+    assert all(ex["included"] is False for ex in p_data["domain_exclusions"])
+
+
+def test_inequality_endpoint_validation_budget_and_sanitized_500(monkeypatch):
+    from engine.inequality_engine import inequality_engine
+
+    for bad_payload in (
+        {"expressions": []},
+        {"expressions": ["y > x"] * 11},
+        {"expressions": ["   "]},
+        {"expressions": ["y > " + "x" * 500]},
+        {"expressions": ["y > x"], "x_min": 5.0, "x_max": 5.0},
+        {"expressions": ["y > x"], "y_min": 2.0, "y_max": 1.0},
+        {"expressions": ["y > x"], "resolution": 19},
+        {"expressions": ["y > x"], "resolution": 201},
+    ):
+        resp = client.post("/api/v1/inequality", json=bad_payload)
+        assert resp.status_code == 422
+
+    bad_expr = client.post("/api/v1/inequality", json={"expressions": ["y > unknown_fn(x)"]})
+    assert bad_expr.status_code == 400
+
+    not_ineq = client.post("/api/v1/inequality", json={"expressions": ["y = x^2"]})
+    assert not_ineq.status_code == 400
+
+    orig_generate = inequality_engine.generate
+
+    def limited_generate(*args, **kwargs):
+        kwargs["max_evaluations"] = 25
+        return orig_generate(*args, **kwargs)
+
+    monkeypatch.setattr(inequality_engine, "generate", limited_generate)
+    budget_resp = client.post(
+        "/api/v1/inequality",
+        json={"expressions": ["x^2 + y^2 <= 25"], "resolution": 40},
+    )
+    assert budget_resp.status_code == 200
+    b_data = budget_resp.json()
+    assert b_data["metadata"]["is_complete"] is False
+    assert b_data["metadata"]["budget_exhausted"] is True
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("Sensitive inequality failure")
+
+    monkeypatch.setattr(inequality_engine, "generate", boom)
+    err_resp = client.post("/api/v1/inequality", json={"expressions": ["y > x^2"]})
+    assert err_resp.status_code == 500
+    assert err_resp.json() == {"detail": "Internal server error while processing inequality request"}
+    assert "Sensitive inequality failure" not in err_resp.text

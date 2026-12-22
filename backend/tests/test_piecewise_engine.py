@@ -334,3 +334,300 @@ class TestPiecewiseEngine:
         assert pt_only["pieces"][0]["endpoints"] == [
             {"x": 1.0, "y": 4.0, "included": True, "kind": "closed"}
         ]
+
+
+def test_global_budget_branch_with_two_remaining_points_and_two_endpoints():
+    # Exact-decimal endpoints (0, 2) replace existing boundary coordinates (0 extra slots needed).
+    exact_res = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "x < 0"},
+            {"expression": "x^2", "condition": "0 <= x <= 2"},
+        ],
+        x_min=-4.0,
+        x_max=4.0,
+        samples=16,
+        max_total_points=10,
+    )
+    assert exact_res["total_points"] <= 10
+    assert exact_res["metadata"]["point_budget_exhausted"] is True
+    assert exact_res["metadata"]["is_complete"] is False
+    assert len(exact_res["pieces"][1]["coordinates"]) == 2
+    assert len(exact_res["pieces"][1]["endpoints"]) == 2
+
+    # Non-8-decimal endpoints (1/3, 2/3) require 2 extra slots when remaining_points == 2.
+    irr_res = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "x < 0"},
+            {"expression": "x^2", "condition": "1/3 <= x <= 2/3"},
+        ],
+        x_min=-4.0,
+        x_max=4.0,
+        samples=16,
+        max_total_points=10,
+    )
+    assert irr_res["total_points"] <= 10
+    assert irr_res["metadata"]["point_budget_exhausted"] is True
+    assert irr_res["metadata"]["is_complete"] is False
+    assert len(irr_res["pieces"][1]["coordinates"]) <= 2
+    assert len(irr_res["pieces"][1]["endpoints"]) == 2
+    assert irr_res["pieces"][1]["is_complete"] is False
+    assert irr_res["total_points"] == sum(len(p["coordinates"]) for p in irr_res["pieces"])
+
+
+def test_global_budget_adaptive_linear_branch_exact_budget_remains_complete():
+    # Initial samples legitimately fill the allocated budget and no refinement is needed.
+    result = piecewise_engine.generate(
+        [{"expression": "2*x + 1", "condition": "0 <= x <= 4"}],
+        x_min=0.0,
+        x_max=4.0,
+        samples=10,
+        adaptive=True,
+        max_total_points=10,
+    )
+    assert result["total_points"] == 10
+    assert result["pieces"][0]["is_complete"] is True
+    assert result["metadata"]["point_budget_exhausted"] is False
+    assert result["metadata"]["is_complete"] is True
+
+
+def test_global_budget_endpoint_replacement_does_not_reduce_sampling_budget():
+    # With 0 <= x <= 4 and exact integer endpoints, all 10 points are available for sampling.
+    result = piecewise_engine.generate(
+        [{"expression": "x", "condition": "0 <= x <= 4"}],
+        x_min=0.0,
+        x_max=4.0,
+        samples=10,
+        max_total_points=10,
+    )
+    assert result["total_points"] == 10
+    assert len(result["pieces"][0]["coordinates"]) == 10
+    assert len(result["pieces"][0]["endpoints"]) == 2
+    assert result["metadata"]["point_budget_exhausted"] is False
+    assert result["metadata"]["is_complete"] is True
+
+
+def test_global_budget_shared_across_multiple_branches_and_endpoint_insertion():
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "-3 <= x < -1/3"},
+            {"expression": "2*x + 1", "condition": "-1/3 <= x < 1/3"},
+            {"expression": "x^2", "condition": "1/3 <= x <= 3"},
+        ],
+        x_min=-3.0,
+        x_max=3.0,
+        samples=60,
+        max_total_points=16,
+    )
+    assert result["total_points"] <= 16
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+    assert len(result["pieces"][0]["endpoints"]) == 2
+    assert len(result["pieces"][1]["endpoints"]) == 2
+    assert len(result["pieces"][2]["endpoints"]) == 2
+    assert result["total_points"] == sum(len(p["coordinates"]) for p in result["pieces"])
+
+
+def test_global_budget_constrains_adaptive_generation_during_refinement(monkeypatch):
+    orig_max = piecewise_engine.base_engine.MAX_COORDINATES
+    observed_caps: list[int] = []
+
+    orig_refine = type(piecewise_engine.base_engine).refine_interval
+
+    def spy_refine(self_eng, *args, **kwargs):
+        observed_caps.append(self_eng.MAX_COORDINATES)
+        return orig_refine(self_eng, *args, **kwargs)
+
+    monkeypatch.setattr(type(piecewise_engine.base_engine), "refine_interval", spy_refine)
+
+    result = piecewise_engine.generate(
+        [{"expression": "sin(20*x)", "condition": "0 <= x <= 5"}],
+        x_min=-1.0,
+        x_max=6.0,
+        samples=20,
+        adaptive=True,
+        max_total_points=25,
+    )
+    assert piecewise_engine.base_engine.MAX_COORDINATES == orig_max
+    assert observed_caps and all(cap <= 25 for cap in observed_caps)
+    assert result["total_points"] <= 25
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_isolated_point_intervals_at_limit():
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "x < 0"},
+            {"expression": "10", "condition": "x = 0"},
+            {"expression": "20", "condition": "x = 1"},
+        ],
+        x_min=-2.0,
+        x_max=2.0,
+        samples=10,
+        max_total_points=6,
+    )
+    assert result["total_points"] <= 6
+    assert result["pieces"][1]["endpoints"] == [
+        {"x": 0.0, "y": 10.0, "included": True, "kind": "closed"}
+    ]
+    assert result["pieces"][1]["unrepresented_endpoints"] == []
+    assert result["pieces"][2]["endpoints"] == [
+        {"x": 1.0, "y": 20.0, "included": True, "kind": "closed"}
+    ]
+    assert result["pieces"][2]["unrepresented_endpoints"] == [
+        {"boundary": "point", "x": 1.0}
+    ]
+    assert result["pieces"][2]["is_complete"] is False
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+    expected_total = (
+        len(result["pieces"][0]["coordinates"])
+        + len(result["pieces"][1]["endpoints"])
+    )
+    assert result["total_points"] == expected_total
+
+
+def test_global_budget_undefined_isolated_point_with_zero_remaining_budget():
+    # Branch 1 exhausts all 5 points; Branch 2 is an undefined isolated point (1/x at x = 0).
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "-2 <= x < 0"},
+            {"expression": "1/x", "condition": "x = 0"},
+        ],
+        x_min=-2.0,
+        x_max=2.0,
+        samples=10,
+        max_total_points=5,
+    )
+    assert result["total_points"] == 5
+    second = result["pieces"][1]
+    assert second["coordinates"] == []
+    assert second["endpoints"] == []
+    assert second["unrepresented_endpoints"] == []
+    assert result["total_points"] <= 5
+
+
+def test_global_budget_endpoint_insertion_after_partially_generated_branch():
+    result = piecewise_engine.generate(
+        [{"expression": "x^2", "condition": "0 < x < 1/3"}],
+        x_min=-1.0,
+        x_max=1.0,
+        samples=100,
+        max_total_points=8,
+    )
+    assert result["total_points"] <= 8
+    piece = result["pieces"][0]
+    assert len(piece["coordinates"]) <= 8
+    assert len(piece["endpoints"]) == 2
+    assert piece["endpoints"][0]["kind"] == "open"
+    assert piece["endpoints"][1]["kind"] == "open"
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_one_present_one_missing_endpoint_preserves_interior():
+    # Start=0 matches coords[0], end=1/3 requires insertion; total_points must stay <= 6
+    # while preserving interior samples across the interval.
+    result = piecewise_engine.generate(
+        [{"expression": "x^2", "condition": "0 <= x <= 1/3"}],
+        x_min=-1.0,
+        x_max=1.0,
+        samples=60,
+        max_total_points=6,
+    )
+    assert result["total_points"] == 6
+    piece = result["pieces"][0]
+    assert len(piece["coordinates"]) == 6
+    assert piece["coordinates"][0]["x"] == 0.0
+    assert abs(piece["coordinates"][-1]["x"] - 1.0 / 3.0) <= 1e-12
+    assert len(piece["endpoints"]) == 2
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_one_remaining_slot_with_two_missing_endpoints():
+    # Branch 1 uses 5 points; Branch 2 has 1 remaining slot and 2 missing endpoints (1/3, 2/3).
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "-2 <= x < 0"},
+            {"expression": "x^2", "condition": "1/3 <= x <= 2/3"},
+        ],
+        x_min=-2.0,
+        x_max=2.0,
+        samples=10,
+        max_total_points=6,
+    )
+    assert result["total_points"] <= 6
+    second = result["pieces"][1]
+    assert len(second["coordinates"]) == 1
+    assert abs(second["coordinates"][0]["x"] - 1.0 / 3.0) <= 1e-12
+    assert len(second["endpoints"]) == 2
+    assert len(second["unrepresented_endpoints"]) == 1
+    assert second["unrepresented_endpoints"][0]["boundary"] == "end"
+    assert abs(second["unrepresented_endpoints"][0]["x"] - 2.0 / 3.0) <= 1e-12
+    assert second["is_complete"] is False
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_one_remaining_slot_with_one_missing_endpoint():
+    # Branch 1 uses 5 points; Branch 2 has 1 remaining slot and 1 missing endpoint (x >= 1/3).
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "-2 <= x < 0"},
+            {"expression": "x^2", "condition": "x >= 1/3"},
+        ],
+        x_min=-2.0,
+        x_max=2.0,
+        samples=10,
+        max_total_points=6,
+    )
+    assert result["total_points"] <= 6
+    second = result["pieces"][1]
+    assert len(second["coordinates"]) == 1
+    assert abs(second["coordinates"][0]["x"] - 1.0 / 3.0) <= 1e-12
+    assert len(second["endpoints"]) == 1
+    assert second["unrepresented_endpoints"] == []
+    assert second["is_complete"] is False
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_zero_remaining_slots_before_subsequent_piece():
+    # Branch 1 uses all 5 points; Branch 2 has 0 remaining slots, preserves endpoint metadata,
+    # and explicitly records both unrepresented endpoints.
+    result = piecewise_engine.generate(
+        [
+            {"expression": "x", "condition": "-2 <= x < 0"},
+            {"expression": "x^2", "condition": "0 < x < 2"},
+        ],
+        x_min=-2.0,
+        x_max=2.0,
+        samples=10,
+        max_total_points=5,
+    )
+    assert result["total_points"] == 5
+    second = result["pieces"][1]
+    assert second["coordinates"] == []
+    assert len(second["endpoints"]) == 2
+    assert second["unrepresented_endpoints"] == [
+        {"boundary": "start", "x": 0.0},
+        {"boundary": "end", "x": 2.0},
+    ]
+    assert second["is_complete"] is False
+    assert result["metadata"]["point_budget_exhausted"] is True
+    assert result["metadata"]["is_complete"] is False
+
+
+def test_global_budget_rejects_invalid_max_total_points():
+    import pytest
+
+    for bad_cap in (True, False, 2.0, 2.5, "10", 0, -5):
+        with pytest.raises(ValueError, match="max_total_points"):
+            piecewise_engine.generate(
+                [{"expression": "x", "condition": "x >= 0"}],
+                x_min=-2.0,
+                x_max=2.0,
+                samples=10,
+                max_total_points=bad_cap,
+            )

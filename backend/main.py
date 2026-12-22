@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
 from engine.implicit_engine import implicit_engine
+from engine.inequality_engine import inequality_engine
 from engine.parametric_engine import parametric_engine
+from engine.piecewise_engine import MAX_PIECES, piecewise_engine
 from engine.polar_engine import polar_engine
 
 logger = logging.getLogger("graphmind.api")
@@ -147,6 +149,83 @@ class ImplicitGraphRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_implicit_bounds_order(self) -> "ImplicitGraphRequest":
+        if self.x_min >= self.x_max:
+            raise ValueError("x_min must be smaller than x_max")
+        if self.y_min >= self.y_max:
+            raise ValueError("y_min must be smaller than y_max")
+        return self
+
+
+class PiecewiseBranchRequest(BaseModel):
+    expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    condition: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+
+    @field_validator("expression", "condition")
+    @classmethod
+    def validate_piecewise_fields_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expression and condition cannot be empty")
+        return value
+
+
+class PiecewiseGraphRequest(BaseModel):
+    pieces: list[PiecewiseBranchRequest] = Field(..., min_length=1, max_length=MAX_PIECES)
+    x_min: float = -10.0
+    x_max: float = 10.0
+    samples: int = Field(default=500, ge=2, le=10000)
+    adaptive: bool = False
+
+    @field_validator("x_min", "x_max")
+    @classmethod
+    def validate_finite_piecewise_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Interval bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_piecewise_interval_order(self) -> "PiecewiseGraphRequest":
+        if self.x_min >= self.x_max:
+            raise ValueError("x_min must be smaller than x_max")
+        return self
+
+
+class InequalityGraphRequest(BaseModel):
+    expressions: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=inequality_engine.MAX_CONDITIONS,
+    )
+    x_min: float = -10.0
+    x_max: float = 10.0
+    y_min: float = -10.0
+    y_max: float = 10.0
+    resolution: int = Field(
+        default=inequality_engine.DEFAULT_RESOLUTION,
+        ge=inequality_engine.MIN_RESOLUTION,
+        le=inequality_engine.MAX_RESOLUTION,
+    )
+
+    @field_validator("expressions")
+    @classmethod
+    def validate_inequality_expressions(cls, values: list[str]) -> list[str]:
+        for value in values:
+            if not value.strip():
+                raise ValueError("Inequality expression cannot be empty")
+            if len(value) > MAX_EQUATION_LENGTH:
+                raise ValueError(
+                    f"Inequality expression exceeds maximum length of {MAX_EQUATION_LENGTH}"
+                )
+        return values
+
+    @field_validator("x_min", "x_max", "y_min", "y_max")
+    @classmethod
+    def validate_finite_inequality_bounds(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Bounds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_inequality_bounds_order(self) -> "InequalityGraphRequest":
         if self.x_min >= self.x_max:
             raise ValueError("x_min must be smaller than x_max")
         if self.y_min >= self.y_max:
@@ -350,6 +429,79 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail="Internal server error while processing implicit request",
+            ) from error
+
+    @application.post("/api/v1/piecewise")
+    def generate_piecewise_graph(request: PiecewiseGraphRequest):
+        try:
+            result = piecewise_engine.generate(
+                pieces=[piece.model_dump() for piece in request.pieces],
+                x_min=request.x_min,
+                x_max=request.x_max,
+                samples=request.samples,
+                adaptive=request.adaptive,
+            )
+
+            return {
+                "success": True,
+                "interval": result["interval"],
+                "pieces": result["pieces"],
+                "total_points": result["total_points"],
+                "metadata": result["metadata"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing piecewise request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing piecewise request",
+            ) from error
+
+    @application.post("/api/v1/inequality")
+    def generate_inequality_graph(request: InequalityGraphRequest):
+        try:
+            result = inequality_engine.generate(
+                expressions=request.expressions,
+                x_min=request.x_min,
+                x_max=request.x_max,
+                y_min=request.y_min,
+                y_max=request.y_max,
+                resolution=request.resolution,
+            )
+
+            return {
+                "success": True,
+                "expressions": result["expressions"],
+                "kind": result["kind"],
+                "bounds": result["bounds"],
+                "resolution": result["resolution"],
+                "strict": result["strict"] if len(request.expressions) == 1 else None,
+                "region_grid": result["region_grid"],
+                "boundaries": result["boundaries"],
+                "domain_exclusions": result["domain_exclusions"],
+                "explicit_branches": result["explicit_branches"],
+                "metadata": result["metadata"],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception("Unhandled error while processing inequality request")
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing inequality request",
             ) from error
 
     return application

@@ -1,4 +1,5 @@
 import ast
+import copy
 import math
 import re
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from engine.equation_engine import (
 
 MAX_PIECES = 20
 MAX_PIECE_EXPRESSION_LENGTH = 500
+MAX_PIECEWISE_TOTAL_POINTS = 50_000
 
 
 @dataclass(frozen=True)
@@ -377,19 +379,27 @@ class PiecewiseEngine:
         return start, left_inc, end, right_inc, is_cond_start, is_cond_end
 
     @staticmethod
+    def _matches_endpoint(coord: dict, target_x: float) -> bool:
+        tol = 4.0 * math.ulp(max(1.0, abs(target_x)))
+        return abs(coord["x"] - target_x) <= tol
+
+    @classmethod
     def _set_endpoint_coordinate(
+        cls,
         coords: list[dict],
         target_x: float,
         target_y: float | None,
         at_start: bool,
-    ) -> None:
-        tol = 4.0 * math.ulp(max(1.0, abs(target_x)))
+        max_points: int | None = None,
+    ) -> bool:
         if coords:
             idx = 0 if at_start else -1
-            if abs(coords[idx]["x"] - target_x) <= tol:
+            if cls._matches_endpoint(coords[idx], target_x):
                 coords[idx]["x"] = float(target_x)
                 coords[idx]["y"] = None if target_y is None else float(target_y)
-                return
+                return True
+        if max_points is not None and len(coords) >= max_points:
+            return False
         point = {
             "x": float(target_x),
             "y": None if target_y is None else float(target_y),
@@ -398,6 +408,7 @@ class PiecewiseEngine:
             coords.insert(0, point)
         else:
             coords.append(point)
+        return True
 
     def generate(
         self,
@@ -406,6 +417,7 @@ class PiecewiseEngine:
         x_max: float = 10.0,
         samples: int = 500,
         adaptive: bool = False,
+        max_total_points: int | None = None,
     ) -> dict:
         """
         Generate coordinates, open/closed endpoint markers, and discontinuity
@@ -427,6 +439,17 @@ class PiecewiseEngine:
         if samples < 2 or samples > 10000:
             raise ValueError("Samples must be between 2 and 10000")
 
+        if max_total_points is None:
+            effective_max_total_points = MAX_PIECEWISE_TOTAL_POINTS
+        elif (
+            isinstance(max_total_points, bool)
+            or not isinstance(max_total_points, int)
+            or max_total_points < 1
+        ):
+            raise ValueError("max_total_points must be a positive integer")
+        else:
+            effective_max_total_points = max_total_points
+
         x_min_f = float(x_min)
         x_max_f = float(x_max)
 
@@ -446,6 +469,7 @@ class PiecewiseEngine:
         piece_results: list[dict] = []
         total_points = 0
         all_complete = True
+        point_cap_reached = False
 
         for raw_expr, raw_cond, clean_expr, expr_ast, parsed_cond in parsed_pieces:
             clipped = self._clip_to_viewport(parsed_cond, x_min_f, x_max_f)
@@ -463,6 +487,7 @@ class PiecewiseEngine:
 
             start, left_inc, end, right_inc, is_cond_start, is_cond_end = clipped
             expr_sym = self.base_engine.convert_to_sympy(expr_ast)
+            remaining_points = effective_max_total_points - total_points
 
             # Isolated point interval (e.g., x = 2)
             if start == end:
@@ -475,7 +500,21 @@ class PiecewiseEngine:
                         "included": True,
                         "kind": "closed",
                     })
-                total_points += len(endpoints)
+
+                unrepresented_endpoints: list[dict] = []
+                piece_complete = True
+                if endpoints:
+                    if remaining_points <= 0:
+                        point_cap_reached = True
+                        all_complete = False
+                        piece_complete = False
+                        unrepresented_endpoints.append({
+                            "boundary": "point",
+                            "x": float(start),
+                        })
+                    else:
+                        total_points += len(endpoints)
+
                 piece_results.append({
                     "expression": raw_expr,
                     "condition": raw_cond,
@@ -487,33 +526,110 @@ class PiecewiseEngine:
                     },
                     "coordinates": [],
                     "endpoints": endpoints,
+                    "unrepresented_endpoints": unrepresented_endpoints,
                     "discontinuities": [],
-                    "is_complete": True,
+                    "is_complete": piece_complete,
                 })
                 continue
 
             span_ratio = (end - start) / (x_max_f - x_min_f)
-            sub_samples = max(2, min(10000, round(samples * span_ratio)))
+            desired_samples = max(2, min(10000, round(samples * span_ratio)))
+            budget_capped_piece = False
 
-            analysis = self.base_engine.analyze_equation(
-                clean_expr, start, end, sub_samples
-            )
-            coords = self.base_engine.generate_coordinates(
-                clean_expr, start, end, sub_samples, adaptive=adaptive
-            )
+            if remaining_points < 2:
+                point_cap_reached = True
+                budget_capped_piece = True
+                analysis = self.base_engine.analyze_equation(
+                    clean_expr, start, end, 2
+                )
+                coords = []
+            else:
+                sub_samples = min(desired_samples, remaining_points)
+                if sub_samples < desired_samples:
+                    point_cap_reached = True
+                    budget_capped_piece = True
+
+                analysis = self.base_engine.analyze_equation(
+                    clean_expr, start, end, sub_samples
+                )
+                scoped_engine = copy.copy(self.base_engine)
+                scoped_engine.MAX_COORDINATES = remaining_points
+                adaptive_budget_hit = False
+
+                def mark_adaptive_budget_hit() -> None:
+                    nonlocal adaptive_budget_hit
+                    adaptive_budget_hit = True
+
+                coords = scoped_engine.generate_coordinates(
+                    clean_expr,
+                    start,
+                    end,
+                    sub_samples,
+                    adaptive=adaptive,
+                    on_budget_exhausted=mark_adaptive_budget_hit,
+                )
+                if len(coords) > remaining_points:
+                    coords = coords[:remaining_points]
+                    point_cap_reached = True
+                    budget_capped_piece = True
+                elif adaptive_budget_hit:
+                    point_cap_reached = True
+                    budget_capped_piece = True
+
+                start_matches = (
+                    is_cond_start
+                    and bool(coords)
+                    and self._matches_endpoint(coords[0], start)
+                )
+                end_matches = (
+                    is_cond_end
+                    and bool(coords)
+                    and self._matches_endpoint(coords[-1], end)
+                )
+                start_extra = 1 if (is_cond_start and not start_matches) else 0
+                end_extra = 1 if (is_cond_end and not end_matches) else 0
+
+                if len(coords) + start_extra + end_extra > remaining_points:
+                    need_start = 1 if is_cond_start else 0
+                    need_end = 1 if is_cond_end else 0
+                    interior_capacity = max(0, remaining_points - need_start - need_end)
+                    interior_start = 1 if start_matches else 0
+                    interior_end = len(coords) - (1 if end_matches else 0)
+                    interior = coords[interior_start:interior_end]
+
+                    if interior_capacity <= 0:
+                        kept_interior: list[dict] = []
+                    elif len(interior) <= interior_capacity:
+                        kept_interior = interior
+                    elif interior_capacity == 1:
+                        kept_interior = [interior[len(interior) // 2]]
+                    else:
+                        last_idx = len(interior) - 1
+                        kept_interior = [
+                            interior[round(i * last_idx / (interior_capacity - 1))]
+                            for i in range(interior_capacity)
+                        ]
+
+                    kept_start = [coords[0]] if start_matches else []
+                    kept_end = [coords[-1]] if end_matches else []
+                    coords = kept_start + kept_interior + kept_end
+                    point_cap_reached = True
+                    budget_capped_piece = True
+
             discontinuities = list(analysis["discontinuities"])
             piece_complete = bool(
                 analysis["discontinuity_analysis"].get("is_complete", True)
-            )
+            ) and not budget_capped_piece
             if analysis["domain"].get("status") == "unresolved":
                 piece_complete = False
 
             endpoints = []
+            unrepresented_endpoints: list[dict] = []
             boundary_specs = [
-                (start, is_cond_start, left_inc, "+", True, parsed_cond.symbolic_lower),
-                (end, is_cond_end, right_inc, "-", False, parsed_cond.symbolic_upper),
+                ("start", start, is_cond_start, left_inc, "+", True, parsed_cond.symbolic_lower),
+                ("end", end, is_cond_end, right_inc, "-", False, parsed_cond.symbolic_upper),
             ]
-            for b_x, is_cond, is_inc, lim_dir, at_start, sym_bound in boundary_specs:
+            for b_name, b_x, is_cond, is_inc, lim_dir, at_start, sym_bound in boundary_specs:
                 if not is_cond:
                     continue
 
@@ -533,9 +649,25 @@ class PiecewiseEngine:
                             "included": True,
                             "kind": "closed",
                         })
-                        self._set_endpoint_coordinate(coords, b_x, y_val, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, y_val, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
                     else:
-                        self._set_endpoint_coordinate(coords, b_x, None, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, None, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
                 else:
                     lim_status, lim_val = self._compute_open_endpoint_limit(
                         expr_sym, b_x, lim_dir, sym_target=sym_bound
@@ -547,19 +679,51 @@ class PiecewiseEngine:
                             "included": False,
                             "kind": "open",
                         })
-                        self._set_endpoint_coordinate(coords, b_x, lim_val, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, lim_val, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
                     elif lim_status == "infinite":
                         if not any(abs(d["x"] - b_x) <= 1e-6 for d in discontinuities):
                             discontinuities.append({
                                 "x": float(b_x),
                                 "type": "vertical_asymptote",
                             })
-                        self._set_endpoint_coordinate(coords, b_x, None, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, None, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
                     elif lim_status == "non_real":
-                        self._set_endpoint_coordinate(coords, b_x, None, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, None, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
                     else:
                         piece_complete = False
-                        self._set_endpoint_coordinate(coords, b_x, None, at_start)
+                        if not self._set_endpoint_coordinate(
+                            coords, b_x, None, at_start, max_points=remaining_points
+                        ):
+                            point_cap_reached = True
+                            piece_complete = False
+                            unrepresented_endpoints.append({
+                                "boundary": b_name,
+                                "x": float(b_x),
+                            })
 
             if not piece_complete:
                 all_complete = False
@@ -576,6 +740,7 @@ class PiecewiseEngine:
                 },
                 "coordinates": coords,
                 "endpoints": endpoints,
+                "unrepresented_endpoints": unrepresented_endpoints,
                 "discontinuities": discontinuities,
                 "is_complete": piece_complete,
             })
@@ -585,8 +750,10 @@ class PiecewiseEngine:
             "pieces": piece_results,
             "total_points": total_points,
             "metadata": {
-                "is_complete": all_complete,
+                "is_complete": all_complete and not point_cap_reached,
                 "piece_count": len(piece_results),
+                "point_budget_exhausted": point_cap_reached,
+                "max_total_points": effective_max_total_points,
             },
         }
 
