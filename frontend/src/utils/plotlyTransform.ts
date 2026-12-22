@@ -14,6 +14,7 @@ import type { DiscontinuityResult } from '../types/analysis'
 import type {
   EquationPlotState,
   GraphInterval,
+  GraphMode,
   GraphViewOptions,
   ValidatedEquation,
 } from '../types/workspace'
@@ -1284,5 +1285,73 @@ export function computeInequalityViewportRanges(
   return {
     xRange: xMin < xMax ? [xMin, xMax] : [-10, 10],
     yRange: yMin < yMax ? [yMin, yMax] : [-10, 10],
+  }
+}
+
+export interface EmptyGridAxisState {
+  xInterval: GraphInterval
+  xTicks: number[]
+  xAxisZeroPercent: number
+  xAxisVisible: boolean
+}
+
+export function areFiniteOrderedBounds(
+  xMin: number,
+  xMax: number,
+): boolean {
+  return Number.isFinite(xMin) && Number.isFinite(xMax) && xMin < xMax
+}
+
+export function computeEmptyGridAxisState(params: {
+  graphMode: GraphMode
+  interval: GraphInterval
+  isIntervalValid: boolean
+  inequalityBounds?: { xMin: number; xMax: number }
+  showAxes: boolean
+}): EmptyGridAxisState {
+  const { graphMode, interval, isIntervalValid, inequalityBounds, showAxes } =
+    params
+  const isParametric = graphMode === 'parametric'
+  const isInequality = graphMode === 'inequality'
+
+  const xInterval: GraphInterval = isParametric
+    ? { xMin: -10, xMax: 10 }
+    : isInequality && inequalityBounds
+      ? { xMin: inequalityBounds.xMin, xMax: inequalityBounds.xMax }
+      : interval
+
+  const hasValidXBounds = isParametric
+    ? true
+    : isInequality
+      ? areFiniteOrderedBounds(xInterval.xMin, xInterval.xMax)
+      : isIntervalValid
+
+  if (!hasValidXBounds) {
+    return {
+      xInterval,
+      xTicks: [-10, -5, 0, 5, 10],
+      xAxisZeroPercent: 50,
+      xAxisVisible: showAxes,
+    }
+  }
+
+  const span = xInterval.xMax - xInterval.xMin
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => xInterval.xMin + span * t)
+
+  let xAxisZeroPercent: number
+  if (xInterval.xMin <= 0 && xInterval.xMax >= 0) {
+    xAxisZeroPercent = ((0 - xInterval.xMin) / span) * 100
+  } else {
+    xAxisZeroPercent = xInterval.xMin > 0 ? 0 : 100
+  }
+
+  const xAxisVisible =
+    showAxes && xInterval.xMin <= 0 && xInterval.xMax >= 0
+
+  return {
+    xInterval,
+    xTicks,
+    xAxisZeroPercent,
+    xAxisVisible,
   }
 }

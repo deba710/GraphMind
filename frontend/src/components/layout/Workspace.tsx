@@ -138,6 +138,8 @@ export function Workspace({
           plotStates={plotStates}
           parametric={parametric}
           implicit={implicit}
+          piecewise={piecewise}
+          inequality={inequality}
           connectionPhase={connectionPhase}
           isPlotting={isPlotting}
           hasRetryableError={hasRetryableError}
@@ -161,6 +163,9 @@ export function Workspace({
           plotStates={plotStates}
           parametric={parametric}
           implicit={implicit}
+          piecewise={piecewise}
+          inequality={inequality}
+          interval={displayInterval}
           sampling={sampling}
           isXIntervalValid={intervalValidation.isValid}
         />

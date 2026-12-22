@@ -10,6 +10,7 @@ import {
 import { useMemo, useState } from 'react'
 import type {
   EquationPlotState,
+  GraphInterval,
   GraphMode,
   SamplingConfig,
   ValidatedEquation,
@@ -20,17 +21,23 @@ import {
   formatDomainBoundary,
   formatDomainResult,
   formatImplicitSummary,
+  formatInequalitySummary,
   formatNumericValue,
   formatParametricCoordinateSummary,
   formatParametricDiscontinuity,
   formatParametricDomains,
   formatParametricSamplingMetadata,
+  formatPiecewiseSummary,
 } from '../../utils/analysisFormat'
 import { isImplicitAnalysisStale } from '../../utils/implicitState'
+import { isInequalityAnalysisStale } from '../../utils/inequalityState'
 import { isParametricAnalysisStale } from '../../utils/parametricState'
+import { isPiecewiseAnalysisStale } from '../../utils/piecewiseState'
 import type {
   ImplicitInputProps,
+  InequalityInputProps,
   ParametricInputProps,
+  PiecewiseInputProps,
 } from '../equation/EquationPanel'
 import { AnalysisSection } from './AnalysisSection'
 
@@ -41,6 +48,9 @@ interface AnalysisPanelProps {
   plotStates: Record<string, EquationPlotState>
   parametric?: ParametricInputProps
   implicit?: ImplicitInputProps
+  piecewise?: PiecewiseInputProps
+  inequality?: InequalityInputProps
+  interval?: GraphInterval
   isXIntervalValid?: boolean
   sampling?: SamplingConfig
 }
@@ -52,11 +62,16 @@ export function AnalysisPanel({
   plotStates,
   parametric,
   implicit,
+  piecewise,
+  inequality,
+  interval,
   isXIntervalValid = true,
   sampling,
 }: AnalysisPanelProps) {
   const isParametric = graphMode === 'parametric' && Boolean(parametric)
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
+  const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
+  const isInequality = graphMode === 'inequality' && Boolean(inequality)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const [selectedEquationId, setSelectedEquationId] = useState<string | null>(
     null,
@@ -245,7 +260,118 @@ export function AnalysisPanel({
     [activeImplicitData],
   )
 
+  const piecewisePlotState = piecewise?.plotState
+  const hasPiecewiseInput = Boolean(
+    piecewise?.branches.some(
+      (b) => b.expression.trim() || b.condition.trim(),
+    ),
+  )
+
+  const isPiecewiseStale = useMemo(() => {
+    if (!isPiecewise || !piecewise) {
+      return false
+    }
+    return isPiecewiseAnalysisStale({
+      plotState: piecewisePlotState,
+      pieces: piecewise.branches.map(({ expression, condition }) => ({
+        expression,
+        condition,
+      })),
+      interval: interval ?? { xMin: -10, xMax: 10 },
+      sampling: sampling ?? { points: 500, adaptive: false },
+    })
+  }, [isPiecewise, piecewise, piecewisePlotState, interval, sampling])
+
+  const activePiecewiseData =
+    isPiecewise &&
+    piecewisePlotState?.status === 'success' &&
+    piecewisePlotState.data &&
+    !isPiecewiseStale
+      ? piecewisePlotState.data
+      : null
+
+  const piecewiseSummary = useMemo(
+    () =>
+      activePiecewiseData ? formatPiecewiseSummary(activePiecewiseData) : null,
+    [activePiecewiseData],
+  )
+
+  const inequalityPlotState = inequality?.plotState
+  const hasInequalityInput = Boolean(
+    inequality?.conditions.some((c) => c.expression.trim()),
+  )
+
+  const isInequalityStale = useMemo(() => {
+    if (!isInequality || !inequality) {
+      return false
+    }
+    return isInequalityAnalysisStale({
+      plotState: inequalityPlotState,
+      expressions: inequality.conditions.map((c) => c.expression),
+      bounds: inequality.bounds,
+      resolution: inequality.resolution,
+    })
+  }, [isInequality, inequality, inequalityPlotState])
+
+  const activeInequalityData =
+    isInequality &&
+    inequalityPlotState?.status === 'success' &&
+    inequalityPlotState.data &&
+    !isInequalityStale
+      ? inequalityPlotState.data
+      : null
+
+  const inequalitySummary = useMemo(
+    () =>
+      activeInequalityData
+        ? formatInequalitySummary(activeInequalityData)
+        : null,
+    [activeInequalityData],
+  )
+
   const statusBadge = useMemo(() => {
+    if (isPiecewise) {
+      if (!hasPiecewiseInput) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (piecewisePlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (piecewisePlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isPiecewiseStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (piecewiseSummary) {
+        if (!piecewiseSummary.isComplete) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
+    if (isInequality) {
+      if (!hasInequalityInput) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (inequalityPlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (inequalityPlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isInequalityStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (inequalitySummary) {
+        if (!inequalitySummary.isComplete) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
     if (isImplicit) {
       if (!hasImplicitExpression) {
         return { label: 'Waiting', variant: 'neutral' as const }
@@ -317,6 +443,16 @@ export function AnalysisPanel({
     }
     return { label: 'Standby', variant: 'neutral' as const }
   }, [
+    isPiecewise,
+    hasPiecewiseInput,
+    piecewisePlotState?.status,
+    isPiecewiseStale,
+    piecewiseSummary,
+    isInequality,
+    hasInequalityInput,
+    inequalityPlotState?.status,
+    isInequalityStale,
+    inequalitySummary,
     isImplicit,
     hasImplicitExpression,
     implicitPlotState?.status,
@@ -340,6 +476,44 @@ export function AnalysisPanel({
   ])
 
   const unavailableMessage = useMemo(() => {
+    if (isPiecewise) {
+      if (!hasPiecewiseInput) {
+        return null
+      }
+      if (piecewisePlotState?.status === 'loading') {
+        return 'Evaluating piecewise branches and endpoint limits...'
+      }
+      if (piecewisePlotState?.status === 'error') {
+        const errorText =
+          piecewisePlotState.error ?? 'Piecewise evaluation failed.'
+        return piecewisePlotState.data
+          ? `${errorText} Showing the last successful graph.`
+          : errorText
+      }
+      if (isPiecewiseStale) {
+        return 'Piecewise branches or settings changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
+    if (isInequality) {
+      if (!hasInequalityInput) {
+        return null
+      }
+      if (inequalityPlotState?.status === 'loading') {
+        return 'Evaluating inequality region and boundaries...'
+      }
+      if (inequalityPlotState?.status === 'error') {
+        const errorText =
+          inequalityPlotState.error ?? 'Inequality evaluation failed.'
+        return inequalityPlotState.data
+          ? `${errorText} Showing the last successful graph.`
+          : errorText
+      }
+      if (isInequalityStale) {
+        return 'Inequality conditions or bounds changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
     if (isImplicit) {
       if (!hasImplicitExpression) {
         return null
@@ -392,6 +566,14 @@ export function AnalysisPanel({
     }
     return null
   }, [
+    isPiecewise,
+    hasPiecewiseInput,
+    piecewisePlotState,
+    isPiecewiseStale,
+    isInequality,
+    hasInequalityInput,
+    inequalityPlotState,
+    isInequalityStale,
     isImplicit,
     hasImplicitExpression,
     implicitPlotState,
@@ -406,16 +588,24 @@ export function AnalysisPanel({
     isStale,
   ])
 
-  const activeErrorNotice = isImplicit
-    ? implicitPlotState?.status === 'error'
-    : isParametric
-      ? parametricPlotState?.status === 'error'
-      : activePlotState?.status === 'error'
-  const activeWarnNotice = isImplicit
-    ? isImplicitStale
-    : isParametric
-      ? isParametricStale
-      : isStale
+  const activeErrorNotice = isPiecewise
+    ? piecewisePlotState?.status === 'error'
+    : isInequality
+      ? inequalityPlotState?.status === 'error'
+      : isImplicit
+        ? implicitPlotState?.status === 'error'
+        : isParametric
+          ? parametricPlotState?.status === 'error'
+          : activePlotState?.status === 'error'
+  const activeWarnNotice = isPiecewise
+    ? isPiecewiseStale
+    : isInequality
+      ? isInequalityStale
+      : isImplicit
+        ? isImplicitStale
+        : isParametric
+          ? isParametricStale
+          : isStale
 
   return (
     <div className="panel-content analysis-panel">
@@ -449,7 +639,7 @@ export function AnalysisPanel({
         </div>
       </div>
 
-      {!isImplicit && !isParametric && nonEmptyEquations.length > 1 && (
+      {!isImplicit && !isPiecewise && !isInequality && !isParametric && nonEmptyEquations.length > 1 && (
         <div
           className="analysis-equation-tabs"
           role="tablist"
@@ -497,7 +687,244 @@ export function AnalysisPanel({
       <div
         className={`analysis-sections-grid ${isMobileExpanded ? '' : 'analysis-sections-grid--mobile-collapsed'}`}
       >
-        {isImplicit ? (
+        {isPiecewise ? (
+          <>
+            <AnalysisSection
+              title="Piecewise Overview"
+              icon={<Compass size={14} />}
+              emptyLabel="Piecewise interval, point budget, and completeness will appear here."
+            >
+              {piecewiseSummary ? (
+                <div className="analysis-card-stack">
+                  {!piecewiseSummary.isComplete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {piecewiseSummary.statusLabel}
+                        </div>
+                        <div className="analysis-subnote">
+                          {piecewiseSummary.statusDetail}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Interval</dt>
+                      <dd>{piecewiseSummary.intervalLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Branches</dt>
+                      <dd>{piecewiseSummary.pieceCount}</dd>
+                    </div>
+                    <div>
+                      <dt>Total points</dt>
+                      <dd>
+                        {piecewiseSummary.totalPoints} /{' '}
+                        {piecewiseSummary.maxTotalPointsLabel}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Status</dt>
+                      <dd>{piecewiseSummary.statusLabel}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Branches & Endpoints"
+              icon={<GitCommitHorizontal size={14} />}
+              emptyLabel="Clipped intervals, open/closed endpoints, and discontinuities per branch will appear here."
+            >
+              {piecewiseSummary ? (
+                <ul className="analysis-list" aria-label="Piecewise branches">
+                  {piecewiseSummary.branches.map((branch, index) => (
+                    <li
+                      key={`${branch.expression}-${branch.condition}-${index}`}
+                      className="analysis-list-item analysis-list-item--stacked"
+                    >
+                      <div className="analysis-list-row">
+                        <span className="analysis-mono-value">
+                          {branch.expression} ({branch.condition})
+                        </span>
+                        <span
+                          className={`analysis-tag ${
+                            branch.isComplete
+                              ? 'analysis-tag--ok'
+                              : 'analysis-tag--warn'
+                          }`}
+                        >
+                          {branch.isComplete ? 'complete' : 'incomplete'}
+                        </span>
+                      </div>
+                      <span className="analysis-subnote">
+                        Clipped: {branch.clippedLabel} · {branch.pointCount}{' '}
+                        pts · {branch.discontinuityCount} discontinuities
+                      </span>
+                      {branch.endpoints.length > 0 && (
+                        <span className="analysis-subnote">
+                          Endpoints:{' '}
+                          {branch.endpoints
+                            .map((ep) => `${ep.kindLabel} ${ep.label}`)
+                            .join(', ')}
+                        </span>
+                      )}
+                      {branch.unrepresentedEndpoints.length > 0 && (
+                        <span className="analysis-subnote">
+                          Omitted sample endpoints:{' '}
+                          {branch.unrepresentedEndpoints
+                            .map((u) => `${u.boundary} (${u.xLabel})`)
+                            .join(', ')}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : isInequality ? (
+          <>
+            <AnalysisSection
+              title="Inequality Overview"
+              icon={<Compass size={14} />}
+              emptyLabel="Inequality type, strictness, bounds, and resolution will appear here."
+            >
+              {inequalitySummary ? (
+                <div className="analysis-card-stack">
+                  <div className="analysis-value-box">
+                    <span className="analysis-mono-value">
+                      {inequalitySummary.expressionsLabel}
+                    </span>
+                  </div>
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Kind</dt>
+                      <dd>{inequalitySummary.kindLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Strictness</dt>
+                      <dd>{inequalitySummary.strictnessLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Viewing bounds</dt>
+                      <dd>{inequalitySummary.boundsLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Grid resolution</dt>
+                      <dd>{inequalitySummary.resolutionLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Region grid</dt>
+                      <dd>
+                        {inequalitySummary.hasRegionGrid
+                          ? 'Available'
+                          : 'Unavailable (not plotted)'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Boundaries & Exclusions"
+              icon={<GitCommitHorizontal size={14} />}
+              emptyLabel="Zero-level boundaries and domain exclusions will appear here."
+            >
+              {inequalitySummary ? (
+                <div className="analysis-card-stack">
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Zero-level boundaries</dt>
+                      <dd>{inequalitySummary.boundaryCount}</dd>
+                    </div>
+                    <div>
+                      <dt>Domain exclusions</dt>
+                      <dd>{inequalitySummary.exclusionCount}</dd>
+                    </div>
+                  </dl>
+                  {inequalitySummary.exclusions.length > 0 && (
+                    <ul
+                      className="analysis-list"
+                      aria-label="Domain exclusions"
+                    >
+                      {inequalitySummary.exclusions.map((ex, index) => (
+                        <li
+                          key={`${ex.expression}-${ex.kindLabel}-${index}`}
+                          className="analysis-list-item"
+                        >
+                          <span className="analysis-mono-value">
+                            {ex.expression} ({ex.kindLabel})
+                          </span>
+                          <span
+                            className={`analysis-tag ${
+                              ex.included
+                                ? 'analysis-tag--ok'
+                                : 'analysis-tag--muted'
+                            }`}
+                          >
+                            {ex.included ? 'included' : 'excluded'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Computation & Budget"
+              icon={<Activity size={14} />}
+              emptyLabel="Evaluation counts, uncertainty, and completeness status will appear here."
+            >
+              {inequalitySummary ? (
+                <div className="analysis-card-stack">
+                  {!inequalitySummary.isComplete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {inequalitySummary.statusLabel}
+                        </div>
+                        <div className="analysis-subnote">
+                          {inequalitySummary.statusDetail}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <dl className="analysis-metrics">
+                    <div>
+                      <dt>Evaluations</dt>
+                      <dd>{inequalitySummary.evaluationsLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Uncertain boundaries</dt>
+                      <dd>{inequalitySummary.uncertainBoundaries}</dd>
+                    </div>
+                    <div>
+                      <dt>Uncertain exclusions</dt>
+                      <dd>{inequalitySummary.uncertainDomainBoundaries}</dd>
+                    </div>
+                    <div>
+                      <dt>Status</dt>
+                      <dd>{inequalitySummary.statusLabel}</dd>
+                    </div>
+                  </dl>
+                  {inequalitySummary.stopReasons.length > 0 && (
+                    <p className="analysis-subnote">
+                      Stop reasons: {inequalitySummary.stopReasons.join(', ')}
+                    </p>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : isImplicit ? (
           <>
             <AnalysisSection
               title="Implicit Equation"

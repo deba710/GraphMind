@@ -20,20 +20,29 @@ import type {
   ValidatedEquation,
 } from '../../types/workspace'
 import {
+  areFiniteOrderedBounds,
   buildDiscontinuityShapes,
   buildImplicitPlotlyTraces,
+  buildInequalityPlotlyTraces,
   buildParametricPlotlyTraces,
+  buildPiecewiseDiscontinuityShapes,
+  buildPiecewisePlotlyTraces,
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
+  computeEmptyGridAxisState,
   computeImplicitViewportRanges,
+  computeInequalityViewportRanges,
   computeInitialYRange,
   computeParametricViewportRanges,
+  computePiecewiseViewportRanges,
 } from '../../utils/plotlyTransform'
 import { MathText } from '../common/MathText'
 import type {
   ImplicitInputProps,
+  InequalityInputProps,
   ParametricInputProps,
+  PiecewiseInputProps,
 } from '../equation/EquationPanel'
 import {
   PlotlyCanvas,
@@ -48,6 +57,8 @@ interface GraphWorkspaceProps {
   plotStates: Record<string, EquationPlotState>
   parametric?: ParametricInputProps
   implicit?: ImplicitInputProps
+  piecewise?: PiecewiseInputProps
+  inequality?: InequalityInputProps
   connectionPhase: BackendConnectionPhase
   isPlotting: boolean
   hasRetryableError: boolean
@@ -96,6 +107,8 @@ export function GraphWorkspace({
   plotStates,
   parametric,
   implicit,
+  piecewise,
+  inequality,
   connectionPhase,
   isPlotting,
   hasRetryableError,
@@ -111,6 +124,8 @@ export function GraphWorkspace({
 }: GraphWorkspaceProps) {
   const isParametric = graphMode === 'parametric' && Boolean(parametric)
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
+  const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
+  const isInequality = graphMode === 'inequality' && Boolean(inequality)
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
   const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
@@ -141,8 +156,18 @@ export function GraphWorkspace({
   const parametricData = isParametric ? parametricPlotState?.data ?? null : null
   const implicitPlotState = implicit?.plotState
   const implicitData = isImplicit ? implicitPlotState?.data ?? null : null
+  const piecewisePlotState = piecewise?.plotState
+  const piecewiseData = isPiecewise ? piecewisePlotState?.data ?? null : null
+  const inequalityPlotState = inequality?.plotState
+  const inequalityData = isInequality ? inequalityPlotState?.data ?? null : null
 
   const traces = useMemo(() => {
+    if (isPiecewise) {
+      return piecewiseData ? buildPiecewisePlotlyTraces(piecewiseData) : []
+    }
+    if (isInequality) {
+      return inequalityData ? buildInequalityPlotlyTraces(inequalityData) : []
+    }
     if (isImplicit) {
       return implicitData ? buildImplicitPlotlyTraces(implicitData) : []
     }
@@ -150,30 +175,71 @@ export function GraphWorkspace({
       return parametricData ? buildParametricPlotlyTraces(parametricData) : []
     }
     return buildPlotlyTraces(equations, plotStates)
-  }, [isImplicit, implicitData, isParametric, parametricData, equations, plotStates])
+  }, [
+    isPiecewise,
+    piecewiseData,
+    isInequality,
+    inequalityData,
+    isImplicit,
+    implicitData,
+    isParametric,
+    parametricData,
+    equations,
+    plotStates,
+  ])
 
   const visibleResponses = useMemo(
     () =>
-      isParametric || isImplicit
+      isParametric || isImplicit || isPiecewise || isInequality
         ? []
         : equations
             .filter((eq) => eq.visible)
             .map((eq) => plotStates[eq.id]?.data)
             .filter((data): data is NonNullable<typeof data> => Boolean(data)),
-    [isParametric, isImplicit, equations, plotStates],
+    [
+      isParametric,
+      isImplicit,
+      isPiecewise,
+      isInequality,
+      equations,
+      plotStates,
+    ],
   )
 
   const hasHiddenPlottedEquations = useMemo(
     () =>
       !isParametric &&
       !isImplicit &&
+      !isPiecewise &&
+      !isInequality &&
       equations.some(
         (eq) => !eq.visible && plotStates[eq.id]?.status === 'success',
       ),
-    [isParametric, isImplicit, equations, plotStates],
+    [
+      isParametric,
+      isImplicit,
+      isPiecewise,
+      isInequality,
+      equations,
+      plotStates,
+    ],
   )
 
   const plotErrors = useMemo(() => {
+    if (isPiecewise) {
+      const err =
+        piecewisePlotState?.status === 'error'
+          ? piecewisePlotState.error
+          : null
+      return err ? [{ id: 'piecewise', index: 1, error: err }] : []
+    }
+    if (isInequality) {
+      const err =
+        inequalityPlotState?.status === 'error'
+          ? inequalityPlotState.error
+          : null
+      return err ? [{ id: 'inequality', index: 1, error: err }] : []
+    }
     if (isImplicit) {
       const err =
         implicitPlotState?.status === 'error' ? implicitPlotState.error : null
@@ -196,7 +262,18 @@ export function GraphWorkspace({
         (item): item is { id: string; index: number; error: string } =>
           Boolean(item.error),
       )
-  }, [isImplicit, implicitPlotState, isParametric, parametricPlotState, equations, plotStates])
+  }, [
+    isPiecewise,
+    piecewisePlotState,
+    isInequality,
+    inequalityPlotState,
+    isImplicit,
+    implicitPlotState,
+    isParametric,
+    parametricPlotState,
+    equations,
+    plotStates,
+  ])
 
   const parametricRanges = useMemo(
     () =>
@@ -216,42 +293,108 @@ export function GraphWorkspace({
     return null
   }, [isImplicit, implicitData, implicit])
 
+  const piecewiseRanges = useMemo(
+    () => (isPiecewise ? computePiecewiseViewportRanges(piecewiseData) : null),
+    [isPiecewise, piecewiseData],
+  )
+
+  const inequalityRanges = useMemo(() => {
+    if (!isInequality) return null
+    if (inequalityData) return computeInequalityViewportRanges(inequalityData)
+    if (inequality) {
+      return {
+        xRange: [inequality.bounds.xMin, inequality.bounds.xMax] as [
+          number,
+          number,
+        ],
+        yRange: [inequality.bounds.yMin, inequality.bounds.yMax] as [
+          number,
+          number,
+        ],
+      }
+    }
+    return null
+  }, [isInequality, inequalityData, inequality])
+
   const defaultXRange = useMemo<[number, number]>(
     () =>
-      isImplicit && implicitRanges
-        ? implicitRanges.xRange
-        : isParametric && parametricRanges
-          ? parametricRanges.xRange
-          : [interval.xMin, interval.xMax],
-    [isImplicit, implicitRanges, isParametric, parametricRanges, interval.xMin, interval.xMax],
+      isPiecewise && piecewiseRanges
+        ? piecewiseRanges.xRange
+        : isInequality && inequalityRanges
+          ? inequalityRanges.xRange
+          : isImplicit && implicitRanges
+            ? implicitRanges.xRange
+            : isParametric && parametricRanges
+              ? parametricRanges.xRange
+              : [interval.xMin, interval.xMax],
+    [
+      isPiecewise,
+      piecewiseRanges,
+      isInequality,
+      inequalityRanges,
+      isImplicit,
+      implicitRanges,
+      isParametric,
+      parametricRanges,
+      interval.xMin,
+      interval.xMax,
+    ],
   )
 
   const defaultYRange = useMemo<[number, number]>(
     () =>
-      isImplicit && implicitRanges
-        ? implicitRanges.yRange
-        : isParametric && parametricRanges
-          ? parametricRanges.yRange
-          : computeInitialYRange(visibleResponses),
-    [isImplicit, implicitRanges, isParametric, parametricRanges, visibleResponses],
+      isPiecewise && piecewiseRanges
+        ? piecewiseRanges.yRange
+        : isInequality && inequalityRanges
+          ? inequalityRanges.yRange
+          : isImplicit && implicitRanges
+            ? implicitRanges.yRange
+            : isParametric && parametricRanges
+              ? parametricRanges.yRange
+              : computeInitialYRange(visibleResponses),
+    [
+      isPiecewise,
+      piecewiseRanges,
+      isInequality,
+      inequalityRanges,
+      isImplicit,
+      implicitRanges,
+      isParametric,
+      parametricRanges,
+      visibleResponses,
+    ],
   )
 
   const discontinuityShapes = useMemo(
     () =>
-      isImplicit
-        ? []
-        : isParametric
+      isPiecewise
+        ? buildPiecewiseDiscontinuityShapes(piecewiseData)
+        : isImplicit || isInequality
           ? []
-          : buildDiscontinuityShapes(equations, plotStates),
-    [isParametric, isImplicit, equations, plotStates],
+          : isParametric
+            ? []
+            : buildDiscontinuityShapes(equations, plotStates),
+    [
+      isPiecewise,
+      piecewiseData,
+      isInequality,
+      isParametric,
+      isImplicit,
+      equations,
+      plotStates,
+    ],
   )
 
   const activeTInterval = parametric?.displayTInterval ?? interval
   const uiRevision = isParametric
     ? `parametric:${activeTInterval.xMin}:${activeTInterval.xMax}`
-    : isImplicit && implicitRanges
-      ? `implicit:${implicitRanges.xRange[0]}:${implicitRanges.xRange[1]}:${implicitRanges.yRange[0]}:${implicitRanges.yRange[1]}`
-      : `cartesian:${interval.xMin}:${interval.xMax}`
+    : isPiecewise
+      ? `piecewise:${interval.xMin}:${interval.xMax}`
+      : isInequality && inequalityRanges
+        ? `inequality:${inequalityRanges.xRange[0]}:${inequalityRanges.xRange[1]}:${inequalityRanges.yRange[0]}:${inequalityRanges.yRange[1]}`
+        : isImplicit && implicitRanges
+          ? `implicit:${implicitRanges.xRange[0]}:${implicitRanges.xRange[1]}:${implicitRanges.yRange[0]}:${implicitRanges.yRange[1]}`
+          : `cartesian:${interval.xMin}:${interval.xMax}`
 
   const plotlyLayout = useMemo(
     () =>
@@ -259,19 +402,29 @@ export function GraphWorkspace({
         theme,
         interval,
         xRange: isParametric ? defaultXRange : undefined,
-        ...(isImplicit ? { xRange: defaultXRange } : {}),
+        ...(isImplicit || isPiecewise || isInequality
+          ? { xRange: defaultXRange }
+          : {}),
         yRange: defaultYRange,
         viewOptions,
         compact: isCompactCanvas,
         uiRevision,
         shapes: discontinuityShapes,
-        equalAspectRatio: isParametric || isImplicit,
+        equalAspectRatio:
+          isParametric ||
+          isImplicit ||
+          (isInequality &&
+            (inequalityData?.kind === 'implicit_2d' ||
+              inequalityData?.kind === 'compound')),
       }),
     [
       theme,
       interval,
       isParametric,
       isImplicit,
+      isPiecewise,
+      isInequality,
+      inequalityData?.kind,
       defaultXRange,
       defaultYRange,
       viewOptions,
@@ -286,55 +439,61 @@ export function GraphWorkspace({
   const hasActivePlot = traces.length > 0
 
   const emptyGridInterval = isParametric ? { xMin: -10, xMax: 10 } : interval
-  const activeIntervalValid = isImplicit
-    ? Boolean(isIntervalValid && implicit?.yValidation.isValid)
-    : isParametric
-      ? Boolean(parametric?.tValidation.isValid)
-      : isIntervalValid
-  const activeHasExpression = isImplicit
-    ? Boolean(implicit?.expression.trim())
-    : isParametric
-      ? Boolean(
-          parametric?.xExpression.trim() && parametric?.yExpression.trim(),
-        )
-      : hasExpression
+  const activeIntervalValid =
+    isImplicit
+      ? Boolean(isIntervalValid && implicit?.yValidation.isValid)
+      : isInequality
+        ? Boolean(
+            inequality &&
+              areFiniteOrderedBounds(
+                inequality.bounds.xMin,
+                inequality.bounds.xMax,
+              ) &&
+              inequality.yValidation.isValid &&
+              inequality.resolutionValidation.isValid,
+          )
+        : isParametric
+          ? Boolean(parametric?.tValidation.isValid)
+          : isIntervalValid
+  const activeHasExpression = isPiecewise
+    ? Boolean(
+        piecewise?.branches.some(
+          (b) => b.expression.trim() && b.condition.trim(),
+        ),
+      )
+    : isInequality
+      ? Boolean(inequality?.conditions.some((c) => c.expression.trim()))
+      : isImplicit
+        ? Boolean(implicit?.expression.trim())
+        : isParametric
+          ? Boolean(
+              parametric?.xExpression.trim() && parametric?.yExpression.trim(),
+            )
+          : hasExpression
 
-  const xTicks = useMemo(() => {
-    if (!isParametric && !isIntervalValid) return [-10, -5, 0, 5, 10]
-    const span = emptyGridInterval.xMax - emptyGridInterval.xMin
-    return [0, 0.25, 0.5, 0.75, 1].map(
-      (t) => emptyGridInterval.xMin + span * t,
-    )
-  }, [
-    isParametric,
-    isIntervalValid,
-    emptyGridInterval.xMin,
-    emptyGridInterval.xMax,
-  ])
+  const { xTicks, xAxisZeroPercent, xAxisVisible } = useMemo(
+    () =>
+      computeEmptyGridAxisState({
+        graphMode,
+        interval: {
+          xMin: emptyGridInterval.xMin,
+          xMax: emptyGridInterval.xMax,
+        },
+        isIntervalValid,
+        inequalityBounds: inequality?.bounds,
+        showAxes: viewOptions.showAxes,
+      }),
+    [
+      graphMode,
+      emptyGridInterval.xMin,
+      emptyGridInterval.xMax,
+      isIntervalValid,
+      inequality?.bounds,
+      viewOptions.showAxes,
+    ],
+  )
 
   const yTicks = [10, 5, 0, -5, -10]
-
-  const xAxisZeroPercent = useMemo(() => {
-    if (!isParametric && !isIntervalValid) return 50
-    if (emptyGridInterval.xMin <= 0 && emptyGridInterval.xMax >= 0) {
-      return (
-        ((0 - emptyGridInterval.xMin) /
-          (emptyGridInterval.xMax - emptyGridInterval.xMin)) *
-        100
-      )
-    }
-    return emptyGridInterval.xMin > 0 ? 0 : 100
-  }, [
-    isParametric,
-    isIntervalValid,
-    emptyGridInterval.xMin,
-    emptyGridInterval.xMax,
-  ])
-
-  const xAxisVisible =
-    viewOptions.showAxes &&
-    ((!isParametric && !isIntervalValid) ||
-      (emptyGridInterval.xMin <= 0 && emptyGridInterval.xMax >= 0))
 
   const activeXRange = hasActivePlot && viewport ? viewport.xRange : defaultXRange
   const activeYRange = hasActivePlot && viewport ? viewport.yRange : defaultYRange
@@ -344,11 +503,15 @@ export function GraphWorkspace({
       <div className="graph-toolbar">
         <div>
           <p className="eyebrow">
-            {isImplicit
-              ? 'Implicit workspace'
-              : isParametric
-                ? 'Parametric workspace'
-                : 'Cartesian workspace'}
+            {isPiecewise
+              ? 'Piecewise workspace'
+              : isInequality
+                ? 'Inequality workspace'
+                : isImplicit
+                  ? 'Implicit workspace'
+                  : isParametric
+                    ? 'Parametric workspace'
+                    : 'Cartesian workspace'}
           </p>
           <h2>Graph</h2>
         </div>
