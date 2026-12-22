@@ -3,8 +3,12 @@ import type {
   GraphResponsePayload,
   ImplicitRequestPayload,
   ImplicitResponsePayload,
+  InequalityRequestPayload,
+  InequalityResponsePayload,
   ParametricRequestPayload,
   ParametricResponsePayload,
+  PiecewiseRequestPayload,
+  PiecewiseResponsePayload,
 } from './graphTypes'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 55_000
@@ -236,6 +240,245 @@ function hasPolylinesPayload(data: unknown): boolean {
       'polylines' in data &&
       Array.isArray(data.polylines),
   )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isCoordinatePoint(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.x) &&
+    (value.y === null || isFiniteNumber(value.y))
+  )
+}
+
+function isPolyline(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (pt) =>
+        Array.isArray(pt) &&
+        pt.length >= 2 &&
+        isFiniteNumber(pt[0]) &&
+        isFiniteNumber(pt[1]),
+    )
+  )
+}
+
+function isPolylineList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isPolyline)
+}
+
+function isStringArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'string')
+  )
+}
+
+function hasPiecewisePayload(data: unknown): boolean {
+  if (!isRecord(data)) return false
+  if (typeof data.success !== 'boolean') return false
+  if (
+    !isRecord(data.interval) ||
+    !isFiniteNumber(data.interval.x_min) ||
+    !isFiniteNumber(data.interval.x_max)
+  ) {
+    return false
+  }
+  if (!isFiniteNumber(data.total_points)) return false
+
+  const meta = data.metadata
+  if (
+    !isRecord(meta) ||
+    typeof meta.is_complete !== 'boolean' ||
+    !isFiniteNumber(meta.piece_count) ||
+    typeof meta.point_budget_exhausted !== 'boolean' ||
+    !isFiniteNumber(meta.max_total_points)
+  ) {
+    return false
+  }
+
+  if (!Array.isArray(data.pieces)) return false
+  return data.pieces.every((piece) => {
+    if (!isRecord(piece)) return false
+    if (
+      typeof piece.expression !== 'string' ||
+      typeof piece.condition !== 'string' ||
+      typeof piece.is_complete !== 'boolean'
+    ) {
+      return false
+    }
+
+    if (
+      piece.clipped_interval !== null &&
+      (!isRecord(piece.clipped_interval) ||
+        !isFiniteNumber(piece.clipped_interval.start) ||
+        !isFiniteNumber(piece.clipped_interval.end) ||
+        typeof piece.clipped_interval.left_included !== 'boolean' ||
+        typeof piece.clipped_interval.right_included !== 'boolean')
+    ) {
+      return false
+    }
+
+    if (!Array.isArray(piece.coordinates) || !piece.coordinates.every(isCoordinatePoint)) {
+      return false
+    }
+
+    if (
+      !Array.isArray(piece.endpoints) ||
+      !piece.endpoints.every(
+        (ep) =>
+          isRecord(ep) &&
+          isFiniteNumber(ep.x) &&
+          isFiniteNumber(ep.y) &&
+          typeof ep.included === 'boolean' &&
+          (ep.kind === 'open' || ep.kind === 'closed'),
+      )
+    ) {
+      return false
+    }
+
+    if (
+      piece.unrepresented_endpoints !== undefined &&
+      (!Array.isArray(piece.unrepresented_endpoints) ||
+        !piece.unrepresented_endpoints.every(
+          (u) =>
+            isRecord(u) &&
+            (u.boundary === 'start' || u.boundary === 'end' || u.boundary === 'point') &&
+            isFiniteNumber(u.x),
+        ))
+    ) {
+      return false
+    }
+
+    if (
+      !Array.isArray(piece.discontinuities) ||
+      !piece.discontinuities.every(
+        (d) => isRecord(d) && isFiniteNumber(d.x) && typeof d.type === 'string',
+      )
+    ) {
+      return false
+    }
+
+    return true
+  })
+}
+
+function hasInequalityPayload(data: unknown): boolean {
+  if (!isRecord(data)) return false
+  if (typeof data.success !== 'boolean') return false
+  if (!isStringArray(data.expressions)) return false
+  if (
+    data.kind !== 'explicit_1d' &&
+    data.kind !== 'implicit_2d' &&
+    data.kind !== 'compound'
+  ) {
+    return false
+  }
+
+  if (
+    !isRecord(data.bounds) ||
+    !isFiniteNumber(data.bounds.x_min) ||
+    !isFiniteNumber(data.bounds.x_max) ||
+    !isFiniteNumber(data.bounds.y_min) ||
+    !isFiniteNumber(data.bounds.y_max)
+  ) {
+    return false
+  }
+
+  if (!isFiniteNumber(data.resolution)) return false
+  if (data.strict !== null && typeof data.strict !== 'boolean') return false
+
+  if (data.region_grid !== null) {
+    if (
+      !isRecord(data.region_grid) ||
+      !Array.isArray(data.region_grid.x) ||
+      !data.region_grid.x.every(isFiniteNumber) ||
+      !Array.isArray(data.region_grid.y) ||
+      !data.region_grid.y.every(isFiniteNumber) ||
+      !Array.isArray(data.region_grid.mask) ||
+      !data.region_grid.mask.every(
+        (row) =>
+          Array.isArray(row) &&
+          row.every((cell) => cell === 0 || cell === 1),
+      )
+    ) {
+      return false
+    }
+  }
+
+  if (
+    !Array.isArray(data.boundaries) ||
+    !data.boundaries.every(
+      (b) =>
+        isRecord(b) &&
+        typeof b.expression === 'string' &&
+        b.boundary_kind === 'zero_level' &&
+        typeof b.strict === 'boolean' &&
+        typeof b.included === 'boolean' &&
+        isPolylineList(b.polylines),
+    )
+  ) {
+    return false
+  }
+
+  if (
+    !Array.isArray(data.domain_exclusions) ||
+    !data.domain_exclusions.every(
+      (ex) =>
+        isRecord(ex) &&
+        typeof ex.expression === 'string' &&
+        ex.boundary_kind === 'domain_exclusion' &&
+        (ex.kind === 'pole' ||
+          ex.kind === 'domain_boundary' ||
+          ex.kind === 'removable_singularity') &&
+        typeof ex.included === 'boolean' &&
+        typeof ex.strict === 'boolean' &&
+        isPolylineList(ex.polylines),
+    )
+  ) {
+    return false
+  }
+
+  if (data.explicit_branches !== null) {
+    if (
+      !Array.isArray(data.explicit_branches) ||
+      !data.explicit_branches.every(
+        (br) =>
+          isRecord(br) &&
+          Array.isArray(br.coordinates) &&
+          br.coordinates.every(isCoordinatePoint) &&
+          typeof br.strict === 'boolean' &&
+          (br.shade_direction === 'above' || br.shade_direction === 'below'),
+      )
+    ) {
+      return false
+    }
+  }
+
+  const meta = data.metadata
+  if (
+    !isRecord(meta) ||
+    typeof meta.is_complete !== 'boolean' ||
+    typeof meta.budget_exhausted !== 'boolean' ||
+    !isFiniteNumber(meta.evaluations_used) ||
+    !isFiniteNumber(meta.max_evaluations) ||
+    !isFiniteNumber(meta.rejected_candidates) ||
+    !isFiniteNumber(meta.uncertain_boundaries) ||
+    !isFiniteNumber(meta.uncertain_domain_boundaries) ||
+    !isStringArray(meta.stop_reasons)
+  ) {
+    return false
+  }
+
+  return true
 }
 
 async function performSingleGraphRequest<TRequest, TResponse>(
@@ -491,6 +734,34 @@ export async function fetchImplicitGraph(
     signal,
     options,
     hasPolylinesPayload,
+  )
+}
+
+export async function fetchPiecewiseGraph(
+  payload: PiecewiseRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<PiecewiseResponsePayload> {
+  return postGraphApi<PiecewiseRequestPayload, PiecewiseResponsePayload>(
+    '/api/v1/piecewise',
+    payload,
+    signal,
+    options,
+    hasPiecewisePayload,
+  )
+}
+
+export async function fetchInequalityGraph(
+  payload: InequalityRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<InequalityResponsePayload> {
+  return postGraphApi<InequalityRequestPayload, InequalityResponsePayload>(
+    '/api/v1/inequality',
+    payload,
+    signal,
+    options,
+    hasInequalityPayload,
   )
 }
 

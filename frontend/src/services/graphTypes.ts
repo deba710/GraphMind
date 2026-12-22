@@ -135,3 +135,132 @@ export interface ImplicitResponsePayload {
   total_points: number
   metadata: ImplicitMetadata
 }
+
+export interface PiecewiseBranchPayload {
+  expression: string
+  condition: string
+}
+
+export interface PiecewiseRequestPayload {
+  pieces: PiecewiseBranchPayload[]
+  x_min: number
+  x_max: number
+  samples: number
+  adaptive: boolean
+}
+
+export interface PiecewiseClippedInterval {
+  start: number
+  end: number
+  left_included: boolean
+  right_included: boolean
+}
+
+export interface PiecewiseEndpointMarker {
+  x: number
+  y: number
+  included: boolean
+  kind: 'open' | 'closed'
+}
+
+export interface PiecewiseUnrepresentedEndpoint {
+  boundary: 'start' | 'end' | 'point'
+  x: number
+}
+
+export interface PiecewiseBranchResult {
+  expression: string
+  condition: string
+  clipped_interval: PiecewiseClippedInterval | null
+  coordinates: GraphCoordinatePoint[]
+  endpoints: PiecewiseEndpointMarker[]
+  unrepresented_endpoints?: PiecewiseUnrepresentedEndpoint[]
+  discontinuities: DiscontinuityResult[]
+  is_complete: boolean
+}
+
+export interface PiecewiseMetadata {
+  is_complete: boolean
+  piece_count: number
+  point_budget_exhausted: boolean
+  max_total_points: number
+}
+
+export interface PiecewiseResponsePayload {
+  success: boolean
+  interval: {
+    x_min: number
+    x_max: number
+  }
+  pieces: PiecewiseBranchResult[]
+  total_points: number
+  metadata: PiecewiseMetadata
+}
+
+export interface InequalityRequestPayload {
+  expressions: string[]
+  x_min: number
+  x_max: number
+  y_min: number
+  y_max: number
+  resolution: number
+}
+
+export interface InequalityRegionGrid {
+  x: number[]
+  y: number[]
+  mask: number[][]
+}
+
+export interface InequalityBoundary {
+  expression: string
+  boundary_kind: 'zero_level'
+  strict: boolean
+  included: boolean
+  polylines: [number, number][][]
+}
+
+export interface InequalityDomainExclusion {
+  expression: string
+  boundary_kind: 'domain_exclusion'
+  kind: 'pole' | 'domain_boundary' | 'removable_singularity'
+  included: boolean
+  strict: boolean
+  polylines: [number, number][][]
+}
+
+export interface InequalityExplicitBranch {
+  coordinates: GraphCoordinatePoint[]
+  strict: boolean
+  shade_direction: 'above' | 'below'
+}
+
+export interface InequalityMetadata {
+  is_complete: boolean
+  budget_exhausted: boolean
+  evaluations_used: number
+  max_evaluations: number
+  rejected_candidates: number
+  uncertain_boundaries: number
+  uncertain_domain_boundaries: number
+  stop_reasons: string[]
+}
+
+export interface InequalityResponsePayload {
+  success: boolean
+  expressions: string[]
+  kind: 'explicit_1d' | 'implicit_2d' | 'compound'
+  bounds: {
+    x_min: number
+    x_max: number
+    y_min: number
+    y_max: number
+  }
+  resolution: number
+  strict: boolean | null
+  region_grid: InequalityRegionGrid | null
+  boundaries: InequalityBoundary[]
+  domain_exclusions: InequalityDomainExclusion[]
+  explicit_branches: InequalityExplicitBranch[] | null
+  metadata: InequalityMetadata
+}

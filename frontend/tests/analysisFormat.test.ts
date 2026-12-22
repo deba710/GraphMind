@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
+  InequalityResponsePayload,
   ParametricDiscontinuity,
   ParametricDomainResult,
   ParametricResponsePayload,
   ParametricSamplingMetadata,
+  PiecewiseResponsePayload,
 } from '../src/services/graphTypes.ts'
 import type {
   DiscontinuityResult,
@@ -18,11 +20,13 @@ import {
   formatDomainBoundary,
   formatDomainEndpoint,
   formatDomainResult,
+  formatInequalitySummary,
   formatNumericValue,
   formatParametricCoordinateSummary,
   formatParametricDiscontinuity,
   formatParametricDiscontinuityComponent,
   formatParametricDiscontinuityKind,
+  formatPiecewiseSummary,
   formatParametricDomains,
   formatParametricSamplingMetadata,
   formatSerializedDomainSet,
@@ -509,5 +513,188 @@ describe('parametric analysisFormat helpers', () => {
       formatParametricCoordinateSummary(equalEndpointsInterval).tIntervalLabel,
       'Unavailable',
     )
+  })
+})
+
+describe('piecewise and inequality analysisFormat helpers', () => {
+  it('formats complete piecewise responses and budget-exhausted responses with unrepresented endpoints', () => {
+    const complete: PiecewiseResponsePayload = {
+      success: true,
+      interval: { x_min: -4, x_max: 5 },
+      pieces: [
+        {
+          expression: 'x^2',
+          condition: 'x < 0',
+          clipped_interval: {
+            start: -4,
+            end: 0,
+            left_included: false,
+            right_included: false,
+          },
+          coordinates: [
+            { x: -4, y: 16 },
+            { x: 0, y: 0 },
+          ],
+          endpoints: [{ x: 0, y: 0, included: false, kind: 'open' }],
+          unrepresented_endpoints: [],
+          discontinuities: [],
+          is_complete: true,
+        },
+        {
+          expression: '5',
+          condition: 'x > 10',
+          clipped_interval: null,
+          coordinates: [],
+          endpoints: [],
+          discontinuities: [],
+          is_complete: true,
+        },
+      ],
+      total_points: 2,
+      metadata: {
+        is_complete: true,
+        piece_count: 2,
+        point_budget_exhausted: false,
+        max_total_points: 50000,
+      },
+    }
+
+    const ok = formatPiecewiseSummary(complete)
+    assert.equal(ok.isComplete, true)
+    assert.equal(ok.statusLabel, 'Complete')
+    assert.equal(ok.intervalLabel, '[-4, 5]')
+    assert.equal(ok.pieceCount, 2)
+    assert.equal(ok.branches[0].clippedLabel, '(-4, 0)')
+    assert.equal(ok.branches[0].endpoints[0].kindLabel, 'Open')
+    assert.equal(ok.branches[1].clippedLabel, 'Outside viewport')
+
+    const exhausted: PiecewiseResponsePayload = {
+      ...complete,
+      pieces: [
+        {
+          ...complete.pieces[0],
+          unrepresented_endpoints: [{ boundary: 'end', x: 0 }],
+          is_complete: false,
+        },
+      ],
+      metadata: {
+        is_complete: false,
+        piece_count: 1,
+        point_budget_exhausted: true,
+        max_total_points: 10,
+      },
+    }
+    const partial = formatPiecewiseSummary(exhausted)
+    assert.equal(partial.isComplete, false)
+    assert.equal(partial.pointBudgetExhausted, true)
+    assert.equal(partial.statusLabel, 'Point budget exhausted')
+    assert.equal(partial.totalUnrepresentedEndpoints, 1)
+    assert.deepEqual(partial.branches[0].unrepresentedEndpoints, [
+      { boundary: 'end', xLabel: 'x = 0' },
+    ])
+
+    const missing = formatPiecewiseSummary(null)
+    assert.equal(missing.isComplete, false)
+    assert.equal(missing.statusLabel, 'Not reported')
+    assert.equal(missing.intervalLabel, 'Unavailable')
+  })
+
+  it('formats complete, mixed-strictness, domain-exclusion, region_grid: null, and uncertain inequality results', () => {
+    const complete: InequalityResponsePayload = {
+      success: true,
+      expressions: ['y > x^2', 'y <= 2*x + 1'],
+      kind: 'compound',
+      bounds: { x_min: -3, x_max: 4, y_min: -1, y_max: 9 },
+      resolution: 120,
+      strict: null,
+      region_grid: {
+        x: [-1, 1],
+        y: [0, 4],
+        mask: [
+          [0, 1],
+          [1, 0],
+        ],
+      },
+      boundaries: [
+        {
+          expression: 'y > x^2',
+          boundary_kind: 'zero_level',
+          strict: true,
+          included: false,
+          polylines: [[[-1, 1], [1, 1]]],
+        },
+        {
+          expression: 'y <= 2*x + 1',
+          boundary_kind: 'zero_level',
+          strict: false,
+          included: true,
+          polylines: [[[0, 1], [2, 5]]],
+        },
+      ],
+      domain_exclusions: [
+        {
+          expression: 'x - 1 = 0',
+          boundary_kind: 'domain_exclusion',
+          kind: 'pole',
+          included: false,
+          strict: true,
+          polylines: [[[1, -1], [1, 9]]],
+        },
+      ],
+      explicit_branches: null,
+      metadata: {
+        is_complete: true,
+        budget_exhausted: false,
+        evaluations_used: 15000,
+        max_evaluations: 250000,
+        rejected_candidates: 1,
+        uncertain_boundaries: 0,
+        uncertain_domain_boundaries: 0,
+        stop_reasons: [],
+      },
+    }
+
+    const ok = formatInequalitySummary(complete)
+    assert.equal(ok.isComplete, true)
+    assert.equal(ok.statusLabel, 'Complete')
+    assert.equal(ok.kindLabel, 'Compound (AND)')
+    assert.equal(ok.strictnessLabel, 'Mixed (strict & inclusive)')
+    assert.equal(ok.resolutionLabel, '120 × 120')
+    assert.equal(ok.hasRegionGrid, true)
+    assert.equal(ok.exclusionCount, 1)
+    assert.equal(ok.exclusions[0].kindLabel, 'Pole')
+
+    const noGrid: InequalityResponsePayload = {
+      ...complete,
+      region_grid: null,
+      metadata: {
+        ...complete.metadata,
+        is_complete: false,
+        budget_exhausted: true,
+        stop_reasons: ['evaluation_budget_exhausted'],
+      },
+    }
+    const exhausted = formatInequalitySummary(noGrid)
+    assert.equal(exhausted.isComplete, false)
+    assert.equal(exhausted.hasRegionGrid, false)
+    assert.equal(exhausted.statusLabel, 'Budget limit reached')
+    assert.deepEqual(exhausted.stopReasons, ['Evaluation budget exhausted'])
+
+    const uncertain: InequalityResponsePayload = {
+      ...complete,
+      metadata: {
+        ...complete.metadata,
+        is_complete: false,
+        uncertain_domain_boundaries: 2,
+      },
+    }
+    const uncSummary = formatInequalitySummary(uncertain)
+    assert.equal(uncSummary.isComplete, false)
+    assert.equal(uncSummary.statusLabel, 'Uncertain boundaries')
+
+    const missing = formatInequalitySummary(undefined)
+    assert.equal(missing.isComplete, false)
+    assert.equal(missing.statusLabel, 'Not reported')
+    assert.equal(missing.boundsLabel, 'Unavailable')
   })
 })

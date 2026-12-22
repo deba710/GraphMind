@@ -305,7 +305,7 @@ input[type="checkbox"]:focus-visible {
 
 .mode-selector {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 4px;
   padding: 3px;
   margin-bottom: 14px;
@@ -345,8 +345,72 @@ input[type="checkbox"]:focus-visible {
 }
 
 .parametric-editor .equation-error,
-.parametric-editor .equation-editor-footer {
+.parametric-editor .equation-editor-footer,
+.piecewise-editor .equation-error,
+.piecewise-editor .equation-editor-footer,
+.inequality-editor .equation-error,
+.inequality-editor .equation-editor-footer {
   margin-left: 0;
+}
+
+.piecewise-branch-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.piecewise-branch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.piecewise-branch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.piecewise-branch-fields {
+  display: grid;
+  gap: 6px;
+}
+
+.inequality-row-group {
+  display: grid;
+  gap: 6px;
+}
+
+.inequality-and-divider {
+  display: flex;
+  justify-content: center;
+}
+
+.inequality-and-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.row-limit-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .equation-list {

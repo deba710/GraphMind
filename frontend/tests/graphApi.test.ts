@@ -3,15 +3,21 @@ import { describe, it } from 'node:test'
 import {
   checkBackendHealth,
   fetchEquationGraph,
+  fetchInequalityGraph,
   fetchParametricGraph,
+  fetchPiecewiseGraph,
   GraphApiError,
   resolveApiBaseUrl,
   type GraphRequestPhase,
 } from '../src/services/graphApi.ts'
 import type {
   GraphRequestPayload,
+  InequalityRequestPayload,
+  InequalityResponsePayload,
   ParametricRequestPayload,
   ParametricResponsePayload,
+  PiecewiseRequestPayload,
+  PiecewiseResponsePayload,
 } from '../src/services/graphTypes.ts'
 
 const SAMPLE_PAYLOAD: GraphRequestPayload = {
@@ -681,5 +687,311 @@ describe('fetchParametricGraph', () => {
         }),
       (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
     )
+  })
+})
+
+const PIECEWISE_PAYLOAD: PiecewiseRequestPayload = {
+  pieces: [
+    { expression: 'x^2', condition: 'x < 0' },
+    { expression: '2x + 1', condition: '0 <= x < 3' },
+  ],
+  x_min: -5,
+  x_max: 5,
+  samples: 200,
+  adaptive: false,
+}
+
+function makePiecewiseResponse(): PiecewiseResponsePayload {
+  return {
+    success: true,
+    interval: { x_min: -5, x_max: 5 },
+    pieces: [
+      {
+        expression: 'x^2',
+        condition: 'x < 0',
+        clipped_interval: {
+          start: -5,
+          end: 0,
+          left_included: false,
+          right_included: false,
+        },
+        coordinates: [
+          { x: -5, y: 25 },
+          { x: 0, y: 0 },
+        ],
+        endpoints: [{ x: 0, y: 0, included: false, kind: 'open' }],
+        unrepresented_endpoints: [],
+        discontinuities: [],
+        is_complete: true,
+      },
+      {
+        expression: '2x + 1',
+        condition: 'x > 10',
+        clipped_interval: null,
+        coordinates: [],
+        endpoints: [],
+        discontinuities: [],
+        is_complete: true,
+      },
+    ],
+    total_points: 2,
+    metadata: {
+      is_complete: true,
+      piece_count: 2,
+      point_budget_exhausted: false,
+      max_total_points: 50000,
+    },
+  }
+}
+
+describe('fetchPiecewiseGraph', () => {
+  it('posts to /api/v1/piecewise and accepts clipped_interval: null with omitted unrepresented_endpoints', async () => {
+    const requestedUrls: string[] = []
+    const expected = makePiecewiseResponse()
+    const result = await fetchPiecewiseGraph(PIECEWISE_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async (input) => {
+        requestedUrls.push(String(input))
+        return new Response(JSON.stringify(expected), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+
+    assert.deepEqual(requestedUrls, ['https://api.example.com/api/v1/piecewise'])
+    assert.deepEqual(result, expected)
+  })
+
+  it('preserves incomplete/budget-exhausted responses and unrepresented_endpoints', async () => {
+    const expected = makePiecewiseResponse()
+    expected.pieces[0].unrepresented_endpoints = [{ boundary: 'end', x: 0 }]
+    expected.pieces[0].is_complete = false
+    expected.metadata.is_complete = false
+    expected.metadata.point_budget_exhausted = true
+
+    const result = await fetchPiecewiseGraph(PIECEWISE_PAYLOAD, undefined, {
+      isDev: true,
+      fetchFn: async () =>
+        new Response(JSON.stringify(expected), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+
+    assert.equal(result.metadata.point_budget_exhausted, true)
+    assert.equal(result.metadata.is_complete, false)
+    assert.deepEqual(result.pieces[0].unrepresented_endpoints, [
+      { boundary: 'end', x: 0 },
+    ])
+  })
+
+  it('rejects malformed piecewise responses including non-finite numbers and invalid endpoints', async () => {
+    const badNullClip = makePiecewiseResponse()
+    ;(badNullClip.pieces[0].coordinates[0] as { x: number; y: number | null }).x = Number.NaN
+
+    const badEndpoint = makePiecewiseResponse()
+    ;(badEndpoint.pieces[0].endpoints[0] as unknown as Record<string, unknown>).kind = 'dashed'
+
+    const badUnrepresented = makePiecewiseResponse()
+    ;(badUnrepresented.pieces[0] as unknown as Record<string, unknown>).unrepresented_endpoints = [
+      { boundary: 'middle', x: 1 },
+    ]
+
+    for (const badBody of [
+      JSON.stringify({ success: true }),
+      '{"success":true,"interval":{"x_min":null,"x_max":5},"pieces":[],"total_points":0,"metadata":{"is_complete":true,"piece_count":0,"point_budget_exhausted":false,"max_total_points":50000}}',
+      JSON.stringify(badNullClip),
+      JSON.stringify(badEndpoint),
+      JSON.stringify(badUnrepresented),
+    ]) {
+      await assert.rejects(
+        () =>
+          fetchPiecewiseGraph(PIECEWISE_PAYLOAD, undefined, {
+            isDev: true,
+            maxRetries: 0,
+            fetchFn: async () =>
+              new Response(badBody, {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+          }),
+        (err: unknown) =>
+          err instanceof GraphApiError &&
+          err.status === 502 &&
+          err.retryable === false,
+      )
+    }
+  })
+})
+
+const INEQUALITY_PAYLOAD: InequalityRequestPayload = {
+  expressions: ['y > x^2'],
+  x_min: -5,
+  x_max: 5,
+  y_min: -2,
+  y_max: 10,
+  resolution: 40,
+}
+
+function makeInequalityResponse(): InequalityResponsePayload {
+  return {
+    success: true,
+    expressions: ['y > x^2'],
+    kind: 'explicit_1d',
+    bounds: { x_min: -5, x_max: 5, y_min: -2, y_max: 10 },
+    resolution: 40,
+    strict: true,
+    region_grid: {
+      x: [-2.5, 2.5],
+      y: [1, 7],
+      mask: [
+        [0, 1],
+        [1, 0],
+      ],
+    },
+    boundaries: [
+      {
+        expression: 'y > x^2',
+        boundary_kind: 'zero_level',
+        strict: true,
+        included: false,
+        polylines: [
+          [
+            [-1, 1],
+            [0, 0],
+            [1, 1],
+          ],
+        ],
+      },
+    ],
+    domain_exclusions: [
+      {
+        expression: 'x - 1 = 0',
+        boundary_kind: 'domain_exclusion',
+        kind: 'pole',
+        included: false,
+        strict: true,
+        polylines: [
+          [
+            [1, -2],
+            [1, 10],
+          ],
+        ],
+      },
+    ],
+    explicit_branches: [
+      {
+        coordinates: [
+          { x: -1, y: 1 },
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+        ],
+        strict: true,
+        shade_direction: 'above',
+      },
+    ],
+    metadata: {
+      is_complete: true,
+      budget_exhausted: false,
+      evaluations_used: 1600,
+      max_evaluations: 250000,
+      rejected_candidates: 0,
+      uncertain_boundaries: 0,
+      uncertain_domain_boundaries: 0,
+      stop_reasons: [],
+    },
+  }
+}
+
+describe('fetchInequalityGraph', () => {
+  it('posts to /api/v1/inequality and returns explicit_1d responses', async () => {
+    const requestedUrls: string[] = []
+    const expected = makeInequalityResponse()
+    const result = await fetchInequalityGraph(INEQUALITY_PAYLOAD, undefined, {
+      baseUrl: 'https://api.example.com',
+      isDev: false,
+      fetchFn: async (input) => {
+        requestedUrls.push(String(input))
+        return new Response(JSON.stringify(expected), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+
+    assert.deepEqual(requestedUrls, ['https://api.example.com/api/v1/inequality'])
+    assert.deepEqual(result, expected)
+  })
+
+  it('accepts nullable region_grid: null, explicit_branches: null, strict: null, and incomplete metadata', async () => {
+    const compoundBudgetExhausted = makeInequalityResponse()
+    compoundBudgetExhausted.kind = 'compound'
+    compoundBudgetExhausted.strict = null
+    compoundBudgetExhausted.region_grid = null
+    compoundBudgetExhausted.explicit_branches = null
+    compoundBudgetExhausted.metadata.is_complete = false
+    compoundBudgetExhausted.metadata.budget_exhausted = true
+    compoundBudgetExhausted.metadata.stop_reasons = ['evaluation_budget_exhausted']
+
+    const result = await fetchInequalityGraph(INEQUALITY_PAYLOAD, undefined, {
+      isDev: true,
+      fetchFn: async () =>
+        new Response(JSON.stringify(compoundBudgetExhausted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+
+    assert.equal(result.region_grid, null)
+    assert.equal(result.explicit_branches, null)
+    assert.equal(result.strict, null)
+    assert.equal(result.metadata.budget_exhausted, true)
+    assert.equal(result.metadata.is_complete, false)
+  })
+
+  it('rejects malformed inequality responses including invalid mask values, domain_exclusion kinds, and non-finite numbers', async () => {
+    const badMaskTwo = makeInequalityResponse()
+    badMaskTwo.region_grid = { x: [0, 1], y: [0, 1], mask: [[0, 2], [1, 0]] }
+
+    const badMaskNeg = makeInequalityResponse()
+    badMaskNeg.region_grid = { x: [0, 1], y: [0, 1], mask: [[-1, 1], [1, 0]] }
+
+    const badExclusionKind = makeInequalityResponse()
+    ;(badExclusionKind.domain_exclusions[0] as unknown as Record<string, unknown>).kind =
+      'unknown_kind'
+
+    const badNonFinite = makeInequalityResponse()
+    badNonFinite.bounds.x_min = Number.POSITIVE_INFINITY
+
+    const badMetadata = makeInequalityResponse()
+    ;(badMetadata.metadata as unknown as Record<string, unknown>).evaluations_used = '1600'
+
+    for (const badBody of [
+      JSON.stringify({ success: true }),
+      JSON.stringify(badMaskTwo),
+      JSON.stringify(badMaskNeg),
+      JSON.stringify(badExclusionKind),
+      JSON.stringify(badNonFinite),
+      JSON.stringify(badMetadata),
+    ]) {
+      await assert.rejects(
+        () =>
+          fetchInequalityGraph(INEQUALITY_PAYLOAD, undefined, {
+            isDev: true,
+            maxRetries: 0,
+            fetchFn: async () =>
+              new Response(badBody, {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+          }),
+        (err: unknown) =>
+          err instanceof GraphApiError &&
+          err.status === 502 &&
+          err.retryable === false,
+      )
+    }
   })
 })

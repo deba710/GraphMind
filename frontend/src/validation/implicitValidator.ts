@@ -426,6 +426,32 @@ function validateSide(side: string): void {
   parser.parse()
 }
 
+export function validateImplicitSideSyntax(
+  rawSide: string,
+): ExpressionValidationResult {
+  const trimmed = rawSide.trim()
+  if (!trimmed) {
+    return { status: 'empty', message: null }
+  }
+
+  if (rawSide.length > MAX_IMPLICIT_EXPRESSION_LENGTH) {
+    return {
+      status: 'invalid',
+      message: `Expression exceeds maximum length of ${MAX_IMPLICIT_EXPRESSION_LENGTH} characters.`,
+    }
+  }
+
+  try {
+    validateSide(trimmed)
+    return { status: 'valid', message: null }
+  } catch (error) {
+    if (error instanceof ImplicitSyntaxError) {
+      return { status: 'invalid', message: error.message }
+    }
+    return { status: 'invalid', message: 'Invalid equation syntax.' }
+  }
+}
+
 export function validateImplicitExpressionSyntax(
   rawExpression: string,
 ): ExpressionValidationResult {

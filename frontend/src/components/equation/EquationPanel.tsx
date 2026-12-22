@@ -7,16 +7,53 @@ import type {
   GraphMode,
   ImplicitBounds,
   ImplicitPlotState,
+  InequalityPlotState,
   IntervalInputState,
   IntervalValidationResult,
   ParametricPlotState,
+  PiecewisePlotState,
   SamplingConfig,
   ValidatedEquation,
+  ValidatedInequalityCondition,
+  ValidatedPiecewiseBranch,
 } from '../../types/workspace'
+import type { InequalityListValidationResult } from '../../validation/inequalityValidator'
+import type { PiecewiseBranchesValidationResult } from '../../validation/piecewiseValidator'
 import { EquationEditor } from './EquationEditor'
 import { ImplicitEditor } from './ImplicitEditor'
+import { InequalityEditor } from './InequalityEditor'
 import { IntervalControls } from './IntervalControls'
 import { ParametricEditor } from './ParametricEditor'
+import { PiecewiseEditor } from './PiecewiseEditor'
+
+export interface PiecewiseInputProps {
+  branches: ValidatedPiecewiseBranch[]
+  validation: PiecewiseBranchesValidationResult
+  plotState: PiecewisePlotState
+  onAddBranch: () => void
+  onChangeExpression: (id: string, expression: string) => void
+  onChangeCondition: (id: string, condition: string) => void
+  onRemoveOrResetBranch: (id: string) => void
+}
+
+export interface InequalityInputProps {
+  conditions: ValidatedInequalityCondition[]
+  validation: InequalityListValidationResult
+  yMinInput: string
+  yMaxInput: string
+  yValidation: IntervalValidationResult
+  displayYInterval: GraphInterval
+  bounds: ImplicitBounds
+  resolution: number
+  resolutionValidation: { isValid: boolean; message: string | null }
+  plotState: InequalityPlotState
+  onAddCondition: () => void
+  onChangeCondition: (id: string, expression: string) => void
+  onRemoveOrResetCondition: (id: string) => void
+  onUpdateYMin: (value: string) => void
+  onUpdateYMax: (value: string) => void
+  onUpdateResolution: (value: number) => void
+}
 
 export interface ImplicitInputProps {
   expression: string
@@ -61,6 +98,8 @@ interface EquationPanelProps {
   intervalValidation: IntervalValidationResult
   parametric: ParametricInputProps
   implicit?: ImplicitInputProps
+  piecewise?: PiecewiseInputProps
+  inequality?: InequalityInputProps
   sampling: SamplingConfig
   hasNonEmptyEquation: boolean
   hasInvalidEquation: boolean
@@ -88,6 +127,8 @@ export function EquationPanel({
   intervalValidation,
   parametric,
   implicit,
+  piecewise,
+  inequality,
   sampling,
   hasNonEmptyEquation,
   hasInvalidEquation,
@@ -107,32 +148,57 @@ export function EquationPanel({
 
   const isParametric = graphMode === 'parametric'
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
+  const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
+  const isInequality = graphMode === 'inequality' && Boolean(inequality)
+  const isCartesian =
+    !isParametric && !isImplicit && !isPiecewise && !isInequality
+
   const activeIntervalValidation = isParametric
     ? parametric.tValidation
     : intervalValidation
-  const hasInvalidBounds = isImplicit && implicit
-    ? !intervalValidation.isValid || !implicit.yValidation.isValid
-    : !activeIntervalValidation.isValid
+  const hasInvalidBounds =
+    (isImplicit && implicit
+      ? !intervalValidation.isValid || !implicit.yValidation.isValid
+      : isInequality && inequality
+        ? !intervalValidation.isValid ||
+          !inequality.yValidation.isValid ||
+          !inequality.resolutionValidation.isValid
+        : !activeIntervalValidation.isValid)
 
-  const canSubmitGraph = isImplicit && implicit
-    ? intervalValidation.isValid &&
-      implicit.yValidation.isValid &&
-      implicit.validation.status === 'valid'
-    : isParametric
-      ? parametric.tValidation.isValid &&
-        parametric.xValidation.status === 'valid' &&
-        parametric.yValidation.status === 'valid'
-      : intervalValidation.isValid && hasNonEmptyEquation && !hasInvalidEquation
+  const canSubmitGraph =
+    isPiecewise && piecewise
+      ? intervalValidation.isValid && piecewise.validation.isValid
+      : isInequality && inequality
+        ? intervalValidation.isValid &&
+          inequality.yValidation.isValid &&
+          inequality.resolutionValidation.isValid &&
+          inequality.validation.isValid
+        : isImplicit && implicit
+          ? intervalValidation.isValid &&
+            implicit.yValidation.isValid &&
+            implicit.validation.status === 'valid'
+          : isParametric
+            ? parametric.tValidation.isValid &&
+              parametric.xValidation.status === 'valid' &&
+              parametric.yValidation.status === 'valid'
+            : intervalValidation.isValid &&
+              hasNonEmptyEquation &&
+              !hasInvalidEquation
 
   const showOptionsOnMobile = isMobileOptionsOpen || hasInvalidBounds
 
-  const intervalSummary = isImplicit && implicit
-    ? !hasInvalidBounds
-      ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}] × [${implicit.yValidation.xMin}, ${implicit.yValidation.xMax}]`
-      : 'Invalid bounds'
-    : activeIntervalValidation.isValid
-      ? `[${activeIntervalValidation.xMin}, ${activeIntervalValidation.xMax}]`
-      : 'Invalid range'
+  const intervalSummary =
+    isImplicit && implicit
+      ? !hasInvalidBounds
+        ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}] × [${implicit.yValidation.xMin}, ${implicit.yValidation.xMax}]`
+        : 'Invalid bounds'
+      : isInequality && inequality
+        ? !hasInvalidBounds
+          ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}] × [${inequality.yValidation.xMin}, ${inequality.yValidation.xMax}]`
+          : 'Invalid bounds'
+        : activeIntervalValidation.isValid
+          ? `[${activeIntervalValidation.xMin}, ${activeIntervalValidation.xMax}]`
+          : 'Invalid range'
 
   return (
     <div className="panel-content equation-panel">
@@ -159,8 +225,8 @@ export function EquationPanel({
       >
         <button
           type="button"
-          className={`mode-selector-button ${!isParametric && !isImplicit ? 'mode-selector-button--active' : ''}`}
-          aria-pressed={!isParametric && !isImplicit}
+          className={`mode-selector-button ${isCartesian ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isCartesian}
           onClick={() => onChangeGraphMode('cartesian')}
         >
           Cartesian
@@ -181,9 +247,46 @@ export function EquationPanel({
         >
           Implicit
         </button>
+        <button
+          type="button"
+          className={`mode-selector-button ${isPiecewise ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isPiecewise}
+          onClick={() => onChangeGraphMode('piecewise')}
+        >
+          Piecewise
+        </button>
+        <button
+          type="button"
+          className={`mode-selector-button ${isInequality ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isInequality}
+          onClick={() => onChangeGraphMode('inequality')}
+        >
+          Inequality
+        </button>
       </div>
 
-      {isImplicit && implicit ? (
+      {isPiecewise && piecewise ? (
+        <PiecewiseEditor
+          branches={piecewise.branches}
+          validation={piecewise.validation}
+          plotState={piecewise.plotState}
+          onAddBranch={piecewise.onAddBranch}
+          onChangeExpression={piecewise.onChangeExpression}
+          onChangeCondition={piecewise.onChangeCondition}
+          onRemoveOrResetBranch={piecewise.onRemoveOrResetBranch}
+          onSubmit={onGraphAction}
+        />
+      ) : isInequality && inequality ? (
+        <InequalityEditor
+          conditions={inequality.conditions}
+          validation={inequality.validation}
+          plotState={inequality.plotState}
+          onAddCondition={inequality.onAddCondition}
+          onChangeCondition={inequality.onChangeCondition}
+          onRemoveOrResetCondition={inequality.onRemoveOrResetCondition}
+          onSubmit={onGraphAction}
+        />
+      ) : isImplicit && implicit ? (
         <ImplicitEditor
           expression={implicit.expression}
           validation={implicit.validation}
@@ -224,7 +327,7 @@ export function EquationPanel({
       >
         <span className="mobile-options-summary">
           <strong>
-            {isImplicit
+            {isImplicit || isInequality
               ? 'Bounds & Resolution'
               : isParametric
                 ? 'Parameter & Sampling'
@@ -233,7 +336,9 @@ export function EquationPanel({
           <span>
             {isImplicit && implicit
               ? `${intervalSummary} · ${implicit.resolution}×${implicit.resolution}`
-              : `${intervalSummary} · ${sampling.points} pts${sampling.adaptive ? ' · Adaptive' : ''}`}
+              : isInequality && inequality
+                ? `${intervalSummary} · ${inequality.resolution}×${inequality.resolution}`
+                : `${intervalSummary} · ${sampling.points} pts${sampling.adaptive ? ' · Adaptive' : ''}`}
           </span>
         </span>
         <ChevronDown
@@ -245,7 +350,63 @@ export function EquationPanel({
       <div
         className={`equation-controls-group ${showOptionsOnMobile ? '' : 'equation-controls-group--mobile-collapsed'}`}
       >
-        {isImplicit && implicit ? (
+        {isInequality && inequality ? (
+          <>
+            <IntervalControls
+              inputs={intervalInputs}
+              validation={intervalValidation}
+              heading="X bounds"
+              headingId="inequality-x-bounds-heading"
+              minLabel="x min"
+              maxLabel="x max"
+              minAriaLabel="x minimum"
+              maxAriaLabel="x maximum"
+              onChangeXMin={onUpdateXMin}
+              onChangeXMax={onUpdateXMax}
+            />
+            <IntervalControls
+              inputs={{
+                xMinInput: inequality.yMinInput,
+                xMaxInput: inequality.yMaxInput,
+              }}
+              validation={inequality.yValidation}
+              heading="Y bounds"
+              headingId="inequality-y-bounds-heading"
+              minLabel="y min"
+              maxLabel="y max"
+              minAriaLabel="y minimum"
+              maxAriaLabel="y maximum"
+              onChangeXMin={inequality.onUpdateYMin}
+              onChangeXMax={inequality.onUpdateYMax}
+            />
+            <section className="control-section" aria-labelledby="inequality-resolution-heading">
+              <h2 id="inequality-resolution-heading">Grid resolution</h2>
+              <div className="sampling-row">
+                <label>
+                  <span>Resolution</span>
+                  <input
+                    type="number"
+                    value={inequality.resolution}
+                    min={20}
+                    max={200}
+                    step={10}
+                    aria-label="Inequality grid resolution"
+                    aria-invalid={!inequality.resolutionValidation.isValid}
+                    onChange={(event) =>
+                      inequality.onUpdateResolution(Number(event.target.value))
+                    }
+                  />
+                </label>
+              </div>
+              {!inequality.resolutionValidation.isValid &&
+                inequality.resolutionValidation.message && (
+                  <p className="equation-error" role="alert">
+                    <span>{inequality.resolutionValidation.message}</span>
+                  </p>
+                )}
+            </section>
+          </>
+        ) : isImplicit && implicit ? (
           <>
             <IntervalControls
               inputs={intervalInputs}

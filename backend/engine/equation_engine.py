@@ -1,5 +1,6 @@
 
 import ast
+from collections.abc import Callable
 import math
 import operator
 import re
@@ -718,7 +719,8 @@ class EquationEngine:
         x2,
         y2,
         depth,
-        budget
+        budget,
+        on_budget_exhausted: Callable[[], None] | None = None,
     ):
 
         if y1 is None or y2 is None:
@@ -727,7 +729,8 @@ class EquationEngine:
         if depth >= self.MAX_ADAPTIVE_DEPTH:
             return []
 
-        if budget[0] >= self.MAX_COORDINATES:
+        budget_exhausted = budget[0] >= self.MAX_COORDINATES
+        if budget_exhausted and on_budget_exhausted is None:
             return []
 
         midpoint_x = (x1 + x2) / 2
@@ -758,6 +761,11 @@ class EquationEngine:
         if error <= allowed_error:
             return []
 
+        if budget_exhausted:
+            if on_budget_exhausted is not None:
+                on_budget_exhausted()
+            return []
+
         budget[0] += 1
 
         left_points = self.refine_interval(
@@ -767,7 +775,8 @@ class EquationEngine:
             midpoint_x,
             midpoint_y,
             depth + 1,
-            budget
+            budget,
+            on_budget_exhausted=on_budget_exhausted,
         )
 
         right_points = self.refine_interval(
@@ -777,7 +786,8 @@ class EquationEngine:
             x2,
             y2,
             depth + 1,
-            budget
+            budget,
+            on_budget_exhausted=on_budget_exhausted,
         )
 
         return left_points + [
@@ -2854,7 +2864,8 @@ class EquationEngine:
         x_min=-10,
         x_max=10,
         samples=100,
-        adaptive=False
+        adaptive=False,
+        on_budget_exhausted: Callable[[], None] | None = None,
     ):
 
         if not math.isfinite(float(x_min)):
@@ -2926,7 +2937,8 @@ class EquationEngine:
                     right["x"],
                     right["y"],
                     0,
-                    budget
+                    budget,
+                    on_budget_exhausted=on_budget_exhausted,
                 )
 
                 adaptive_points.extend(new_points)

@@ -58,6 +58,33 @@ function App() {
           onUpdateYMax: workspace.implicit.updateYMax,
           onUpdateResolution: workspace.implicit.updateResolution,
         }}
+        piecewise={{
+          branches: workspace.piecewise.branches,
+          validation: workspace.piecewise.validation,
+          plotState: workspace.piecewise.plotState,
+          onAddBranch: workspace.piecewise.addBranch,
+          onChangeExpression: workspace.piecewise.updateBranchExpression,
+          onChangeCondition: workspace.piecewise.updateBranchCondition,
+          onRemoveOrResetBranch: workspace.piecewise.removeOrResetBranch,
+        }}
+        inequality={{
+          conditions: workspace.inequality.conditions,
+          validation: workspace.inequality.validation,
+          yMinInput: workspace.inequality.yMinInput,
+          yMaxInput: workspace.inequality.yMaxInput,
+          yValidation: workspace.inequality.yValidation,
+          displayYInterval: workspace.inequality.displayYInterval,
+          bounds: workspace.inequality.bounds,
+          resolution: workspace.inequality.resolution,
+          resolutionValidation: workspace.inequality.resolutionValidation,
+          plotState: workspace.inequality.plotState,
+          onAddCondition: workspace.inequality.addCondition,
+          onChangeCondition: workspace.inequality.updateCondition,
+          onRemoveOrResetCondition: workspace.inequality.removeOrResetCondition,
+          onUpdateYMin: workspace.inequality.updateYMin,
+          onUpdateYMax: workspace.inequality.updateYMax,
+          onUpdateResolution: workspace.inequality.updateResolution,
+        }}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
         hasNonEmptyEquation={workspace.hasNonEmptyEquation}

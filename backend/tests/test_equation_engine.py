@@ -441,3 +441,50 @@ def test_coordinate_gaps_preserved_with_adaptive_sampling_and_negative_power(eng
     assert [pt for pt in neg_power_coords if pt["y"] is None] == [
         {"x": 0.1, "y": None}
     ]
+
+
+def test_adaptive_budget_exhausted_callback_signals_only_genuine_refinement_blocks(monkeypatch):
+    import copy
+
+    scoped = copy.copy(EquationEngine())
+    scoped.MAX_COORDINATES = 5
+
+    # 1. Curved graph needing refinement at budget limit invokes callback.
+    curved_calls = []
+    curved_coords = scoped.generate_coordinates(
+        "x**2",
+        -2,
+        2,
+        5,
+        adaptive=True,
+        on_budget_exhausted=lambda: curved_calls.append(True),
+    )
+    assert len(curved_coords) == 5
+    assert len(curved_calls) >= 1
+
+    # 2. Linear graph already meeting tolerance at budget limit does NOT invoke callback.
+    linear_calls = []
+    linear_coords = scoped.generate_coordinates(
+        "2*x + 1",
+        -2,
+        2,
+        5,
+        adaptive=True,
+        on_budget_exhausted=lambda: linear_calls.append(True),
+    )
+    assert len(linear_coords) == 5
+    assert linear_calls == []
+
+    # 3. No valid midpoint (singularity at midpoint -> None) does NOT invoke callback.
+    scoped_two = copy.copy(EquationEngine())
+    scoped_two.MAX_COORDINATES = 2
+    invalid_mid_calls = []
+    scoped_two.generate_coordinates(
+        "log(abs(x - 0.5))",
+        0,
+        1,
+        2,
+        adaptive=True,
+        on_budget_exhausted=lambda: invalid_mid_calls.append(True),
+    )
+    assert invalid_mid_calls == []
