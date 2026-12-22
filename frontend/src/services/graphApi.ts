@@ -52,33 +52,25 @@ function readViteEnvironment(): { baseUrl?: string; isDev: boolean } {
 
 /**
  * Resolves the backend base URL safely:
- * - If VITE_API_BASE_URL is provided, trims whitespace and trailing slashes and validates absolute http(s) URL.
- * - In local Vite development (`isDev === true`), falls back to '' so requests use the `/api` dev proxy.
- * - In production (`isDev === false`), throws a configuration error rather than silently targeting the frontend origin.
+ * - When VITE_API_BASE_URL is unset or empty, returns '' in both development and production
+ *   so requests use relative same-origin paths (Vite `/api` proxy in dev, `vercel.json` rewrites in production).
+ * - If VITE_API_BASE_URL is provided, trims whitespace and trailing slashes and validates an absolute
+ *   http(s) URL with a clean hostname and no path, query, or hash.
  */
 export function resolveApiBaseUrl(
   rawBaseUrl?: string,
-  isDev?: boolean,
+  _isDev?: boolean,
 ): string {
   const viteEnv =
-    rawBaseUrl === undefined || isDev === undefined
+    rawBaseUrl === undefined
       ? readViteEnvironment()
       : null
 
   const candidate = rawBaseUrl !== undefined ? rawBaseUrl : viteEnv?.baseUrl
-  const devMode = isDev !== undefined ? isDev : Boolean(viteEnv?.isDev)
-
   const trimmed = typeof candidate === 'string' ? candidate.trim() : ''
 
   if (!trimmed) {
-    if (devMode) {
-      return ''
-    }
-    throw new GraphApiError(
-      'Backend API URL is not configured for production. Set VITE_API_BASE_URL to your deployed backend URL.',
-      0,
-      false,
-    )
+    return ''
   }
 
   const normalized = trimmed.replace(/\/+$/, '')
@@ -104,6 +96,22 @@ export function resolveApiBaseUrl(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new GraphApiError(
       'Invalid VITE_API_BASE_URL configuration. Only http:// and https:// URLs are supported.',
+      0,
+      false,
+    )
+  }
+
+  if (!parsed.hostname || !/^[A-Za-z0-9.-]+$/.test(parsed.hostname)) {
+    throw new GraphApiError(
+      'Invalid VITE_API_BASE_URL configuration. Hostname contains invalid characters.',
+      0,
+      false,
+    )
+  }
+
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+    throw new GraphApiError(
+      'Invalid VITE_API_BASE_URL configuration. Base URL must not include a path, query, or hash.',
       0,
       false,
     )
