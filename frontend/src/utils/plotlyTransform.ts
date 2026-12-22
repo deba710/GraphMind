@@ -4,9 +4,11 @@ import type {
   GraphCoordinatePoint,
   GraphResponsePayload,
   ImplicitResponsePayload,
+  InequalityResponsePayload,
   ParametricCoordinatePoint,
   ParametricDiscontinuity,
   ParametricResponsePayload,
+  PiecewiseResponsePayload,
 } from '../services/graphTypes'
 import type { DiscontinuityResult } from '../types/analysis'
 import type {
@@ -135,42 +137,27 @@ function quantile(sorted: number[], p: number): number {
  * robust core range from the 5th–95th percentiles and IQR while keeping all
  * underlying points interactive for manual zoom/pan.
  */
-export function computeInitialYRange(
-  responses: GraphResponsePayload[],
+function computeYRangeFromValues(
+  finiteY: number[],
+  hasAsymptote: boolean,
 ): [number, number] {
-  const finiteY: number[] = []
-  let hasAsymptote = false
-
-  for (const response of responses) {
-    if (
-      response.discontinuities.some((d) => d.type === 'vertical_asymptote')
-    ) {
-      hasAsymptote = true
-    }
-    for (const point of response.coordinates) {
-      if (point.y !== null && Number.isFinite(point.y)) {
-        finiteY.push(point.y)
-      }
-    }
-  }
-
   if (finiteY.length === 0) {
     return [-10, 10]
   }
 
-  finiteY.sort((a, b) => a - b)
-  const minY = finiteY[0]
-  const maxY = finiteY[finiteY.length - 1]
+  const sorted = [...finiteY].sort((a, b) => a - b)
+  const minY = sorted[0]
+  const maxY = sorted[sorted.length - 1]
 
   if (minY === maxY) {
     const pad = Math.max(Math.abs(minY) * 0.25, 2)
     return [minY - pad, maxY + pad]
   }
 
-  const q05 = quantile(finiteY, 0.05)
-  const q25 = quantile(finiteY, 0.25)
-  const q75 = quantile(finiteY, 0.75)
-  const q95 = quantile(finiteY, 0.95)
+  const q05 = quantile(sorted, 0.05)
+  const q25 = quantile(sorted, 0.25)
+  const q75 = quantile(sorted, 0.75)
+  const q95 = quantile(sorted, 0.95)
   const coreSpan = Math.max(q95 - q05, q75 - q25, 1)
   const totalSpan = maxY - minY
 
@@ -193,6 +180,28 @@ export function computeInitialYRange(
 
   const pad = Math.max(totalSpan * 0.08, 0.5)
   return [minY - pad, maxY + pad]
+}
+
+export function computeInitialYRange(
+  responses: GraphResponsePayload[],
+): [number, number] {
+  const finiteY: number[] = []
+  let hasAsymptote = false
+
+  for (const response of responses) {
+    if (
+      response.discontinuities.some((d) => d.type === 'vertical_asymptote')
+    ) {
+      hasAsymptote = true
+    }
+    for (const point of response.coordinates) {
+      if (point.y !== null && Number.isFinite(point.y)) {
+        finiteY.push(point.y)
+      }
+    }
+  }
+
+  return computeYRangeFromValues(finiteY, hasAsymptote)
 }
 
 export function buildDiscontinuityShapes(
@@ -825,18 +834,13 @@ export function buildPlotlyConfig(): Partial<Config> {
   }
 }
 
-export function buildImplicitPlotlyTraces(
-  data: ImplicitResponsePayload,
-  options?: { color?: string; name?: string },
-): Data[] {
-  if (!data || !Array.isArray(data.polylines) || data.polylines.length === 0) {
-    return []
-  }
-
+function buildPolylineSeries(
+  polylines: [number, number][][],
+): PlotlySeries {
   const x: (number | null)[] = []
   const y: (number | null)[] = []
 
-  for (const polyline of data.polylines) {
+  for (const polyline of polylines) {
     if (!Array.isArray(polyline) || polyline.length === 0) {
       continue
     }
@@ -873,6 +877,19 @@ export function buildImplicitPlotlyTraces(
     y.pop()
   }
 
+  return { x, y }
+}
+
+export function buildImplicitPlotlyTraces(
+  data: ImplicitResponsePayload,
+  options?: { color?: string; name?: string },
+): Data[] {
+  if (!data || !Array.isArray(data.polylines) || data.polylines.length === 0) {
+    return []
+  }
+
+  const { x, y } = buildPolylineSeries(data.polylines)
+
   if (x.length === 0) {
     return []
   }
@@ -901,6 +918,363 @@ export function computeImplicitViewportRanges(data: ImplicitResponsePayload): {
   xRange: [number, number]
   yRange: [number, number]
 } {
+  const b = data.bounds
+  const xMin = Number.isFinite(b?.x_min) ? b.x_min : -10
+  const xMax = Number.isFinite(b?.x_max) ? b.x_max : 10
+  const yMin = Number.isFinite(b?.y_min) ? b.y_min : -10
+  const yMax = Number.isFinite(b?.y_max) ? b.y_max : 10
+
+  return {
+    xRange: xMin < xMax ? [xMin, xMax] : [-10, 10],
+    yRange: yMin < yMax ? [yMin, yMax] : [-10, 10],
+  }
+}
+
+const PIECEWISE_BRANCH_PALETTE = [
+  '#087f83',
+  '#2563eb',
+  '#c2410c',
+  '#7c3aed',
+  '#059669',
+  '#be123c',
+  '#0284c7',
+  '#9333ea',
+]
+
+export function buildPiecewisePlotlyTraces(
+  data: PiecewiseResponsePayload | null,
+  options?: { colors?: string[] },
+): Data[] {
+  if (!data || !Array.isArray(data.pieces) || data.pieces.length === 0) {
+    return []
+  }
+
+  const traces: Data[] = []
+
+  for (let index = 0; index < data.pieces.length; index += 1) {
+    const piece = data.pieces[index]
+    const color =
+      options?.colors?.[index] ??
+      PIECEWISE_BRANCH_PALETTE[index % PIECEWISE_BRANCH_PALETTE.length]
+    const branchLabel = `${piece.expression} (${piece.condition})`
+
+    let hasLineTrace = false
+    if (Array.isArray(piece.coordinates) && piece.coordinates.length > 0) {
+      const series = buildSeriesWithDiscontinuities(
+        piece.coordinates,
+        piece.discontinuities ?? [],
+      )
+      if (series.x.length > 0) {
+        hasLineTrace = true
+        traces.push({
+          type: 'scatter',
+          mode: 'lines',
+          name: branchLabel,
+          x: series.x,
+          y: series.y,
+          connectgaps: false,
+          line: {
+            color,
+            width: 2.2,
+          },
+          hovertemplate: `${branchLabel}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+        })
+      }
+    }
+
+    const closedX: number[] = []
+    const closedY: number[] = []
+    const openX: number[] = []
+    const openY: number[] = []
+
+    for (const ep of piece.endpoints ?? []) {
+      if (!Number.isFinite(ep.x) || !Number.isFinite(ep.y)) {
+        continue
+      }
+      if (ep.kind === 'closed' || ep.included) {
+        closedX.push(ep.x)
+        closedY.push(ep.y)
+      } else {
+        openX.push(ep.x)
+        openY.push(ep.y)
+      }
+    }
+
+    if (closedX.length > 0) {
+      traces.push({
+        type: 'scatter',
+        mode: 'markers',
+        name: hasLineTrace ? `${branchLabel} (closed)` : branchLabel,
+        showlegend: !hasLineTrace,
+        x: closedX,
+        y: closedY,
+        marker: {
+          symbol: 'circle',
+          size: 8,
+          color,
+        },
+        hovertemplate: `${branchLabel}<br>Closed endpoint<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+      })
+    }
+
+    if (openX.length > 0) {
+      traces.push({
+        type: 'scatter',
+        mode: 'markers',
+        name: `${branchLabel} (open)`,
+        showlegend: false,
+        x: openX,
+        y: openY,
+        marker: {
+          symbol: 'circle-open',
+          size: 8,
+          color,
+          line: {
+            color,
+            width: 2,
+          },
+        },
+        hovertemplate: `${branchLabel}<br>Open endpoint<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+      })
+    }
+
+    const holeX: number[] = []
+    const holeY: number[] = []
+    const seenHoles = new Set<string>()
+    for (const item of piece.discontinuities ?? []) {
+      if (
+        item.type !== 'removable' ||
+        !Array.isArray(item.missing_point) ||
+        item.missing_point.length !== 2
+      ) {
+        continue
+      }
+      const [mx, my] = item.missing_point
+      if (!Number.isFinite(mx) || !Number.isFinite(my)) {
+        continue
+      }
+      const key = `${mx}:${my}`
+      if (seenHoles.has(key)) {
+        continue
+      }
+      seenHoles.add(key)
+      holeX.push(mx)
+      holeY.push(my)
+    }
+
+    if (holeX.length > 0) {
+      traces.push({
+        type: 'scatter',
+        mode: 'markers',
+        name: `${branchLabel} (holes)`,
+        showlegend: false,
+        x: holeX,
+        y: holeY,
+        marker: {
+          symbol: 'circle-open',
+          size: 8,
+          color,
+          line: {
+            color,
+            width: 2,
+          },
+        },
+        hovertemplate: `${branchLabel}<br>Removable hole<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+      })
+    }
+  }
+
+  return traces
+}
+
+export function buildPiecewiseDiscontinuityShapes(
+  data: PiecewiseResponsePayload | null,
+  options?: { colors?: string[] },
+): Partial<Shape>[] {
+  if (!data || !Array.isArray(data.pieces)) {
+    return []
+  }
+
+  const shapes: Partial<Shape>[] = []
+  for (let index = 0; index < data.pieces.length; index += 1) {
+    const piece = data.pieces[index]
+    const color =
+      options?.colors?.[index] ??
+      PIECEWISE_BRANCH_PALETTE[index % PIECEWISE_BRANCH_PALETTE.length]
+    const seenX = new Set<string>()
+    for (const item of piece.discontinuities ?? []) {
+      if (item.type !== 'vertical_asymptote' || !Number.isFinite(item.x)) {
+        continue
+      }
+      const key = String(item.x)
+      if (seenX.has(key)) {
+        continue
+      }
+      seenX.add(key)
+      shapes.push({
+        type: 'line',
+        xref: 'x',
+        yref: 'paper',
+        x0: item.x,
+        x1: item.x,
+        y0: 0,
+        y1: 1,
+        opacity: 0.72,
+        line: {
+          color,
+          width: 1.4,
+          dash: 'dash',
+        },
+      })
+    }
+  }
+
+  return shapes
+}
+
+export function computePiecewiseViewportRanges(
+  data: PiecewiseResponsePayload | null,
+): ViewportRanges {
+  if (!data) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
+
+  const xMin = Number.isFinite(data.interval?.x_min) ? data.interval.x_min : -10
+  const xMax = Number.isFinite(data.interval?.x_max) ? data.interval.x_max : 10
+  const xRange: [number, number] = xMin < xMax ? [xMin, xMax] : [-10, 10]
+
+  const finiteY: number[] = []
+  let hasAsymptote = false
+
+  for (const piece of data.pieces ?? []) {
+    if (
+      (piece.discontinuities ?? []).some((d) => d.type === 'vertical_asymptote')
+    ) {
+      hasAsymptote = true
+    }
+    for (const pt of piece.coordinates ?? []) {
+      if (pt.y !== null && Number.isFinite(pt.y)) {
+        finiteY.push(pt.y)
+      }
+    }
+    for (const ep of piece.endpoints ?? []) {
+      if (Number.isFinite(ep.y)) {
+        finiteY.push(ep.y)
+      }
+    }
+  }
+
+  return {
+    xRange,
+    yRange: computeYRangeFromValues(finiteY, hasAsymptote),
+  }
+}
+
+export function buildInequalityPlotlyTraces(
+  data: InequalityResponsePayload | null,
+  options?: {
+    regionColor?: string
+    boundaryColor?: string
+    exclusionColor?: string
+  },
+): Data[] {
+  if (!data) {
+    return []
+  }
+
+  const traces: Data[] = []
+  const regionColor = options?.regionColor ?? 'rgba(8, 127, 131, 0.22)'
+  const boundaryColor = options?.boundaryColor ?? '#087f83'
+  const exclusionColor = options?.exclusionColor ?? '#dc2626'
+
+  if (
+    data.region_grid &&
+    Array.isArray(data.region_grid.x) &&
+    Array.isArray(data.region_grid.y) &&
+    Array.isArray(data.region_grid.mask) &&
+    data.region_grid.x.length > 0 &&
+    data.region_grid.y.length > 0 &&
+    data.region_grid.mask.length > 0
+  ) {
+    traces.push({
+      type: 'heatmap',
+      name: 'Solution region',
+      x: data.region_grid.x,
+      y: data.region_grid.y,
+      z: data.region_grid.mask,
+      zmin: 0,
+      zmax: 1,
+      colorscale: [
+        [0, 'rgba(0, 0, 0, 0)'],
+        [1, regionColor],
+      ],
+      showscale: false,
+      zsmooth: false,
+      hoverinfo: 'skip',
+    })
+  }
+
+  for (const boundary of data.boundaries ?? []) {
+    if (!Array.isArray(boundary.polylines) || boundary.polylines.length === 0) {
+      continue
+    }
+    const { x, y } = buildPolylineSeries(boundary.polylines)
+    if (x.length === 0) {
+      continue
+    }
+    traces.push({
+      type: 'scatter',
+      mode: 'lines',
+      name: boundary.expression,
+      x,
+      y,
+      connectgaps: false,
+      line: {
+        color: boundaryColor,
+        width: 2.5,
+        dash: boundary.strict ? 'dash' : 'solid',
+      },
+      hovertemplate: `${boundary.expression}<br>${boundary.strict ? 'Strict boundary (excluded)' : 'Inclusive boundary (included)'}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+    })
+  }
+
+  for (const exclusion of data.domain_exclusions ?? []) {
+    if (
+      !Array.isArray(exclusion.polylines) ||
+      exclusion.polylines.length === 0
+    ) {
+      continue
+    }
+    const { x, y } = buildPolylineSeries(exclusion.polylines)
+    if (x.length === 0) {
+      continue
+    }
+    const exclusionLabel = `Excluded: ${exclusion.expression} (${exclusion.kind})`
+    traces.push({
+      type: 'scatter',
+      mode: 'lines',
+      name: exclusionLabel,
+      x,
+      y,
+      connectgaps: false,
+      line: {
+        color: exclusionColor,
+        width: 2,
+        dash: 'dot',
+      },
+      hovertemplate: `${exclusionLabel}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+    })
+  }
+
+  return traces
+}
+
+export function computeInequalityViewportRanges(
+  data: InequalityResponsePayload | null,
+): ViewportRanges {
+  if (!data) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
   const b = data.bounds
   const xMin = Number.isFinite(b?.x_min) ? b.x_min : -10
   const xMax = Number.isFinite(b?.x_max) ? b.x_max : 10
