@@ -1,17 +1,38 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type {
   BackendConnectionPhase,
   GraphMode,
   GraphViewOptions,
+  InequalityConditionInput,
+  PiecewiseBranchInput,
   SamplingConfig,
+  ValidatedInequalityCondition,
+  ValidatedPiecewiseBranch,
 } from '../types/workspace'
 import { validateExpressionSyntax } from '../validation/expressionValidator'
 import { validateImplicitExpressionSyntax } from '../validation/implicitValidator'
+import {
+  DEFAULT_INEQUALITY_RESOLUTION,
+  MAX_INEQUALITY_EXPRESSIONS,
+  MAX_INEQUALITY_RESOLUTION,
+  MIN_INEQUALITY_RESOLUTION,
+  validateInequalityExpression,
+  validateInequalityExpressions,
+  validateInequalityResolution,
+} from '../validation/inequalityValidator'
+import {
+  MAX_PIECEWISE_BRANCHES,
+  validatePiecewiseBranches,
+  validatePiecewiseCondition,
+  validatePiecewiseExpression,
+} from '../validation/piecewiseValidator'
 import { useEquations } from './useEquations'
 import { useGraphPlot } from './useGraphPlot'
 import { useImplicitPlot } from './useImplicitPlot'
+import { useInequalityPlot } from './useInequalityPlot'
 import { useIntervalState } from './useIntervalState'
 import { useParametricPlot } from './useParametricPlot'
+import { usePiecewisePlot } from './usePiecewisePlot'
 
 function getConnectionPhaseLabel(phase: BackendConnectionPhase): string | null {
   switch (phase) {
@@ -80,6 +101,69 @@ export function useWorkspaceState() {
     ],
   )
 
+  const piecewiseNextIdRef = useRef(2)
+  const [rawPiecewiseBranches, setRawPiecewiseBranches] = useState<
+    PiecewiseBranchInput[]
+  >([
+    {
+      id: 'pw-1',
+      expression: '',
+      condition: '',
+      color: '#087f83',
+    },
+  ])
+
+  const piecewiseBranches = useMemo<ValidatedPiecewiseBranch[]>(
+    () =>
+      rawPiecewiseBranches.map((branch) => ({
+        ...branch,
+        expressionValidation: validatePiecewiseExpression(branch.expression),
+        conditionValidation: validatePiecewiseCondition(branch.condition),
+      })),
+    [rawPiecewiseBranches],
+  )
+
+  const piecewiseValidation = useMemo(
+    () =>
+      validatePiecewiseBranches(
+        rawPiecewiseBranches.map(({ expression, condition }) => ({
+          expression,
+          condition,
+        })),
+      ),
+    [rawPiecewiseBranches],
+  )
+
+  const inequalityNextIdRef = useRef(2)
+  const [rawInequalityConditions, setRawInequalityConditions] = useState<
+    InequalityConditionInput[]
+  >([{ id: 'ineq-1', expression: '' }])
+  const [inequalityResolution, setInequalityResolution] = useState(
+    DEFAULT_INEQUALITY_RESOLUTION,
+  )
+
+  const inequalityConditions = useMemo<ValidatedInequalityCondition[]>(
+    () =>
+      rawInequalityConditions.map((item) => ({
+        ...item,
+        validation: validateInequalityExpression(item.expression),
+      })),
+    [rawInequalityConditions],
+  )
+
+  const inequalityValidation = useMemo(
+    () =>
+      validateInequalityExpressions(
+        rawInequalityConditions.map((item) => item.expression),
+      ),
+    [rawInequalityConditions],
+  )
+
+  const inequalityResolutionValidation = useMemo(
+    () => validateInequalityResolution(inequalityResolution),
+    [inequalityResolution],
+  )
+
   const [sampling, setSampling] = useState<SamplingConfig>({
     points: 500,
     adaptive: false,
@@ -119,6 +203,35 @@ export function useWorkspaceState() {
     isYIntervalValid: yIntervalState.validation.isValid,
     resolution: implicitResolution,
     isActive: graphMode === 'implicit',
+  })
+
+  const piecewisePlot = usePiecewisePlot({
+    branches: useMemo(
+      () =>
+        rawPiecewiseBranches.map(({ expression, condition }) => ({
+          expression,
+          condition,
+        })),
+      [rawPiecewiseBranches],
+    ),
+    isBranchesValid: piecewiseValidation.isValid,
+    interval: intervalState.displayInterval,
+    isIntervalValid: intervalState.validation.isValid,
+    sampling,
+    isActive: graphMode === 'piecewise',
+  })
+
+  const inequalityPlot = useInequalityPlot({
+    expressions: useMemo(
+      () => rawInequalityConditions.map((item) => item.expression),
+      [rawInequalityConditions],
+    ),
+    isExpressionsValid: inequalityValidation.isValid,
+    bounds: implicitBounds,
+    isXIntervalValid: intervalState.validation.isValid,
+    isYIntervalValid: yIntervalState.validation.isValid,
+    resolution: inequalityResolution,
+    isActive: graphMode === 'inequality',
   })
 
   const updateExpression = (id: string, expression: string) => {
@@ -179,6 +292,87 @@ export function useWorkspaceState() {
     setValidationNotice(null)
   }
 
+  const addPiecewiseBranch = () => {
+    if (rawPiecewiseBranches.length >= MAX_PIECEWISE_BRANCHES) return
+    const id = `pw-${piecewiseNextIdRef.current}`
+    piecewiseNextIdRef.current += 1
+    setRawPiecewiseBranches((prev) => [
+      ...prev,
+      { id, expression: '', condition: '', color: '#087f83' },
+    ])
+    setValidationNotice(null)
+  }
+
+  const updatePiecewiseBranchExpression = (id: string, expression: string) => {
+    setRawPiecewiseBranches((prev) =>
+      prev.map((branch) =>
+        branch.id === id ? { ...branch, expression } : branch,
+      ),
+    )
+    setValidationNotice(null)
+  }
+
+  const updatePiecewiseBranchCondition = (id: string, condition: string) => {
+    setRawPiecewiseBranches((prev) =>
+      prev.map((branch) =>
+        branch.id === id ? { ...branch, condition } : branch,
+      ),
+    )
+    setValidationNotice(null)
+  }
+
+  const removeOrResetPiecewiseBranch = (id: string) => {
+    setRawPiecewiseBranches((prev) => {
+      if (prev.length <= 1) {
+        return prev.map((branch) =>
+          branch.id === id
+            ? { ...branch, expression: '', condition: '' }
+            : branch,
+        )
+      }
+      return prev.filter((branch) => branch.id !== id)
+    })
+    setValidationNotice(null)
+  }
+
+  const addInequalityCondition = () => {
+    if (rawInequalityConditions.length >= MAX_INEQUALITY_EXPRESSIONS) return
+    const id = `ineq-${inequalityNextIdRef.current}`
+    inequalityNextIdRef.current += 1
+    setRawInequalityConditions((prev) => [...prev, { id, expression: '' }])
+    setValidationNotice(null)
+  }
+
+  const updateInequalityCondition = (id: string, expression: string) => {
+    setRawInequalityConditions((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, expression } : item)),
+    )
+    setValidationNotice(null)
+  }
+
+  const removeOrResetInequalityCondition = (id: string) => {
+    setRawInequalityConditions((prev) => {
+      if (prev.length <= 1) {
+        return prev.map((item) =>
+          item.id === id ? { ...item, expression: '' } : item,
+        )
+      }
+      return prev.filter((item) => item.id !== id)
+    })
+    setValidationNotice(null)
+  }
+
+  const updateInequalityResolution = (value: number) => {
+    const clamped = Number.isNaN(value)
+      ? inequalityResolution
+      : Math.min(
+          MAX_INEQUALITY_RESOLUTION,
+          Math.max(MIN_INEQUALITY_RESOLUTION, Math.round(value)),
+        )
+    setInequalityResolution(clamped)
+    setValidationNotice(null)
+  }
+
   const changeGraphMode = (nextMode: GraphMode) => {
     setGraphMode(nextMode)
     setValidationNotice(null)
@@ -218,11 +412,64 @@ export function useWorkspaceState() {
     setImplicitResolution(150)
     implicitPlot.resetPlot()
 
+    const pwId = `pw-${piecewiseNextIdRef.current}`
+    piecewiseNextIdRef.current += 1
+    setRawPiecewiseBranches([
+      { id: pwId, expression: '', condition: '', color: '#087f83' },
+    ])
+    piecewisePlot.resetPlot()
+
+    const ineqId = `ineq-${inequalityNextIdRef.current}`
+    inequalityNextIdRef.current += 1
+    setRawInequalityConditions([{ id: ineqId, expression: '' }])
+    setInequalityResolution(DEFAULT_INEQUALITY_RESOLUTION)
+    inequalityPlot.resetPlot()
+
     setSampling({ points: 500, adaptive: false })
     setValidationNotice(null)
   }
 
   const triggerGraph = () => {
+    if (graphMode === 'piecewise') {
+      if (!intervalState.validation.isValid) {
+        setValidationNotice('Fix the x interval bounds before graphing')
+        return
+      }
+      if (!piecewiseValidation.isValid) {
+        setValidationNotice(
+          piecewiseValidation.formError ??
+            'Fix piecewise branch expressions and conditions before graphing',
+        )
+        return
+      }
+      setValidationNotice(null)
+      piecewisePlot.plotNow()
+      return
+    }
+
+    if (graphMode === 'inequality') {
+      if (!intervalState.validation.isValid || !yIntervalState.validation.isValid) {
+        setValidationNotice('Fix the x and y viewing bounds before graphing')
+        return
+      }
+      if (!inequalityResolutionValidation.isValid) {
+        setValidationNotice(
+          inequalityResolutionValidation.message ??
+            'Fix inequality resolution before graphing',
+        )
+        return
+      }
+      if (!inequalityValidation.isValid) {
+        setValidationNotice(
+          inequalityValidation.formError ??
+            'Fix inequality expressions before graphing',
+        )
+        return
+      }
+      setValidationNotice(null)
+      inequalityPlot.plotNow()
+      return
+    }
     if (graphMode === 'implicit') {
       if (!intervalState.validation.isValid || !yIntervalState.validation.isValid) {
         setValidationNotice('Fix the x and y viewing bounds before graphing')
@@ -288,11 +535,15 @@ export function useWorkspaceState() {
   )
 
   const isPlotting =
-    graphMode === 'implicit'
-      ? implicitPlot.plotState.status === 'loading'
-      : graphMode === 'parametric'
-        ? parametricPlot.plotState.status === 'loading'
-        : isCartesianPlotting
+    graphMode === 'piecewise'
+      ? piecewisePlot.plotState.status === 'loading'
+      : graphMode === 'inequality'
+        ? inequalityPlot.plotState.status === 'loading'
+        : graphMode === 'implicit'
+          ? implicitPlot.plotState.status === 'loading'
+          : graphMode === 'parametric'
+            ? parametricPlot.plotState.status === 'loading'
+            : isCartesianPlotting
 
   const plotSummary = useMemo(() => {
     let plottedVisibleCount = 0
@@ -325,24 +576,38 @@ export function useWorkspaceState() {
   }, [equationState.equations, graphPlot.plotStates])
 
   const activeConnectionPhase =
-    graphMode === 'implicit'
-      ? implicitPlot.connectionPhase
-      : graphMode === 'parametric'
-        ? parametricPlot.connectionPhase
-        : graphPlot.connectionPhase
+    graphMode === 'piecewise'
+      ? piecewisePlot.connectionPhase
+      : graphMode === 'inequality'
+        ? inequalityPlot.connectionPhase
+        : graphMode === 'implicit'
+          ? implicitPlot.connectionPhase
+          : graphMode === 'parametric'
+            ? parametricPlot.connectionPhase
+            : graphPlot.connectionPhase
 
   const activeHasRetryableError =
-    graphMode === 'implicit'
+    graphMode === 'piecewise'
       ? Boolean(
-          implicitPlot.plotState.status === 'error' &&
-            implicitPlot.plotState.retryable,
+          piecewisePlot.plotState.status === 'error' &&
+            piecewisePlot.plotState.retryable,
         )
-      : graphMode === 'parametric'
+      : graphMode === 'inequality'
         ? Boolean(
-            parametricPlot.plotState.status === 'error' &&
-              parametricPlot.plotState.retryable,
+            inequalityPlot.plotState.status === 'error' &&
+              inequalityPlot.plotState.retryable,
           )
-        : plotSummary.hasRetryableError
+        : graphMode === 'implicit'
+          ? Boolean(
+              implicitPlot.plotState.status === 'error' &&
+                implicitPlot.plotState.retryable,
+            )
+          : graphMode === 'parametric'
+            ? Boolean(
+                parametricPlot.plotState.status === 'error' &&
+                  parametricPlot.plotState.retryable,
+              )
+            : plotSummary.hasRetryableError
 
   const statusMessage = useMemo(() => {
     if (validationNotice) return validationNotice
@@ -351,6 +616,40 @@ export function useWorkspaceState() {
         getConnectionPhaseLabel(activeConnectionPhase) ??
         'Calculating your graph...'
       )
+    }
+    if (graphMode === 'piecewise') {
+      const pwState = piecewisePlot.plotState
+      if (pwState.status === 'error' && pwState.error) {
+        if (piecewisePlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            pwState.error ??
+            'Piecewise graph request failed'
+          )
+        }
+        return pwState.error
+      }
+      if (pwState.status === 'success' && pwState.data) {
+        return `Plotted ${pwState.data.pieces.length} piecewise branch${pwState.data.pieces.length > 1 ? 'es' : ''}`
+      }
+      return 'Ready'
+    }
+    if (graphMode === 'inequality') {
+      const ineqState = inequalityPlot.plotState
+      if (ineqState.status === 'error' && ineqState.error) {
+        if (inequalityPlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            ineqState.error ??
+            'Inequality graph request failed'
+          )
+        }
+        return ineqState.error
+      }
+      if (ineqState.status === 'success' && ineqState.data) {
+        return 'Plotted inequality region'
+      }
+      return 'Ready'
     }
     if (graphMode === 'implicit') {
       const iState = implicitPlot.plotState
@@ -408,6 +707,10 @@ export function useWorkspaceState() {
     isPlotting,
     activeConnectionPhase,
     graphMode,
+    piecewisePlot.plotState,
+    piecewisePlot.connectionPhase,
+    inequalityPlot.plotState,
+    inequalityPlot.connectionPhase,
     implicitPlot.plotState,
     implicitPlot.connectionPhase,
     parametricPlot.plotState,
@@ -417,6 +720,14 @@ export function useWorkspaceState() {
   ])
 
   const retryPlot = () => {
+    if (graphMode === 'piecewise') {
+      piecewisePlot.plotNow()
+      return
+    }
+    if (graphMode === 'inequality') {
+      inequalityPlot.plotNow()
+      return
+    }
     if (graphMode === 'implicit') {
       implicitPlot.plotNow()
       return
@@ -472,6 +783,35 @@ export function useWorkspaceState() {
       updateYMin,
       updateYMax,
       updateResolution: updateImplicitResolution,
+    },
+    piecewise: {
+      branches: piecewiseBranches,
+      validation: piecewiseValidation,
+      plotState: piecewisePlot.plotState,
+      connectionPhase: piecewisePlot.connectionPhase,
+      addBranch: addPiecewiseBranch,
+      updateBranchExpression: updatePiecewiseBranchExpression,
+      updateBranchCondition: updatePiecewiseBranchCondition,
+      removeOrResetBranch: removeOrResetPiecewiseBranch,
+    },
+    inequality: {
+      conditions: inequalityConditions,
+      validation: inequalityValidation,
+      yMinInput: yIntervalState.xMinInput,
+      yMaxInput: yIntervalState.xMaxInput,
+      yValidation: yIntervalState.validation,
+      displayYInterval: yIntervalState.displayInterval,
+      bounds: implicitBounds,
+      resolution: inequalityResolution,
+      resolutionValidation: inequalityResolutionValidation,
+      plotState: inequalityPlot.plotState,
+      connectionPhase: inequalityPlot.connectionPhase,
+      addCondition: addInequalityCondition,
+      updateCondition: updateInequalityCondition,
+      removeOrResetCondition: removeOrResetInequalityCondition,
+      updateYMin,
+      updateYMax,
+      updateResolution: updateInequalityResolution,
     },
     sampling,
     viewOptions,

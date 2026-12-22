@@ -1,10 +1,17 @@
 import type {
   GraphResponsePayload,
   ImplicitResponsePayload,
+  InequalityResponsePayload,
   ParametricResponsePayload,
+  PiecewiseResponsePayload,
 } from '../services/graphTypes'
 
-export type GraphMode = 'cartesian' | 'parametric' | 'implicit'
+export type GraphMode =
+  | 'cartesian'
+  | 'parametric'
+  | 'implicit'
+  | 'piecewise'
+  | 'inequality'
 
 export interface EquationItem {
   id: string
@@ -66,6 +73,47 @@ export interface ImplicitPlotState {
   error: string | null
   retryable?: boolean
   plottedExpression: string | null
+  plottedBounds: ImplicitBounds | null
+  plottedResolution: number | null
+}
+
+export interface PiecewiseBranchInput {
+  id: string
+  expression: string
+  condition: string
+  color: string
+}
+
+export interface ValidatedPiecewiseBranch extends PiecewiseBranchInput {
+  expressionValidation: ExpressionValidationResult
+  conditionValidation: ExpressionValidationResult
+}
+
+export interface PiecewisePlotState {
+  status: EquationPlotStatus
+  data: PiecewiseResponsePayload | null
+  error: string | null
+  retryable?: boolean
+  plottedPieces: { expression: string; condition: string }[] | null
+  plottedInterval: GraphInterval | null
+  plottedSampling: SamplingConfig | null
+}
+
+export interface InequalityConditionInput {
+  id: string
+  expression: string
+}
+
+export interface ValidatedInequalityCondition extends InequalityConditionInput {
+  validation: ExpressionValidationResult
+}
+
+export interface InequalityPlotState {
+  status: EquationPlotStatus
+  data: InequalityResponsePayload | null
+  error: string | null
+  retryable?: boolean
+  plottedExpressions: string[] | null
   plottedBounds: ImplicitBounds | null
   plottedResolution: number | null
 }
