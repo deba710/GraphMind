@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://graphmind-u5h7.onrender.com/api/:path*" },
+    { "source": "/health", "destination": "https://graphmind-u5h7.onrender.com/health" }
+  ]
+}

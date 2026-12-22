@@ -1,14 +1,14 @@
 # GraphMind
 
 [![Live Demo](https://img.shields.io/badge/Live_App-Vercel-087f83?style=flat-square)](https://graphmind-public.vercel.app/)
-[![Backend API](https://img.shields.io/badge/API-FastAPI-009688?style=flat-square)](https://graphmind-ua0s.onrender.com/health)
+[![Backend API](https://img.shields.io/badge/API-FastAPI-009688?style=flat-square)](https://graphmind-u5h7.onrender.com/health)
 [![Frontend](https://img.shields.io/badge/Frontend-React_19_%7C_TypeScript_%7C_Plotly.js-1b2828?style=flat-square)](#technology-stack)
 [![Backend](https://img.shields.io/badge/Backend-Python_3.12_%7C_SymPy-1b2828?style=flat-square)](#technology-stack)
 
 GraphMind is a full-stack mathematical graphing and symbolic equation-analysis platform. It pairs a React, TypeScript, and Plotly.js workspace with a FastAPI and SymPy engine designed to evaluate expressions safely, sample curves adaptively, analyze real-number domains, and render discontinuities without connecting graphs across asymptotes or undefined regions.
 
 - **Live Frontend:** https://graphmind-public.vercel.app/
-- **Backend API:** https://graphmind-ua0s.onrender.com/ ([Health check](https://graphmind-ua0s.onrender.com/health))
+- **Backend API:** https://graphmind-u5h7.onrender.com/ ([Health check](https://graphmind-u5h7.onrender.com/health))
 - **Repository:** https://github.com/deba710/GraphMind
 
 ---
@@ -290,7 +290,7 @@ npm install
 npm run dev
 ```
 
-By default in local development (`npm run dev`), leaving `VITE_API_BASE_URL` unset routes `/api/*` requests through Vite's proxy (`frontend/vite.config.ts`) to `http://127.0.0.1:8000`. To configure the backend URL explicitly (optional locally, required for production builds), create `frontend/.env` from `frontend/.env.example`:
+By default in local development (`npm run dev`), leaving `VITE_API_BASE_URL` unset routes `/api/*` requests through Vite's proxy (`frontend/vite.config.ts`) to `http://127.0.0.1:8000`. In production on Vercel, leaving `VITE_API_BASE_URL` unset routes `/api/*` and `/health` same-origin through `frontend/vercel.json` rewrites. To target a different backend explicitly (optional locally and in production), create `frontend/.env` from `frontend/.env.example`:
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:8000
@@ -346,7 +346,8 @@ GraphMind is deployed with a split static-frontend and ASGI-backend architecture
 ### Environment Variables
 
 - **Vercel (`frontend`)**:
-  - `VITE_API_BASE_URL` — Public HTTPS URL of the Render backend (e.g. `https://graphmind-ua0s.onrender.com`, no trailing slash). Required in production builds; omitting it raises a configuration error instead of silently calling the Vercel origin.
+  - **Production API Route (`frontend/vercel.json`):** Same-origin rewrites forward `/api/:path*` and `/health` to `https://graphmind-u5h7.onrender.com` without requiring a Vercel environment variable.
+  - `VITE_API_BASE_URL` _(optional)_ — Public HTTPS URL of an alternate Render backend (no trailing slash, path, query, or hash), useful for a staging Preview backend. When unset, the frontend uses relative same-origin paths.
 - **Render (`backend`)**:
   - `PYTHON_VERSION` — `3.12.10`
   - `CORS_ORIGINS` — Comma-separated allowed frontend origins (e.g. `https://graphmind-public.vercel.app`)
@@ -378,4 +379,4 @@ Planned next steps building on the existing F1–F3 foundation:
 - **Author:** Debangan Bera ([@deba710](https://github.com/deba710))
 - **Repository:** https://github.com/deba710/GraphMind
 - **Live Frontend:** https://graphmind-public.vercel.app/
-- **Backend API:** https://graphmind-ua0s.onrender.com/
+- **Backend API:** https://graphmind-u5h7.onrender.com/
