@@ -14,7 +14,9 @@ import { AnalysisPanel } from '../analysis/AnalysisPanel'
 import {
   EquationPanel,
   type ImplicitInputProps,
+  type InequalityInputProps,
   type ParametricInputProps,
+  type PiecewiseInputProps,
 } from '../equation/EquationPanel'
 import { GraphWorkspace } from '../graph/GraphWorkspace'
 
@@ -33,6 +35,8 @@ interface WorkspaceProps {
   displayInterval: GraphInterval
   parametric: ParametricInputProps
   implicit: ImplicitInputProps
+  piecewise: PiecewiseInputProps
+  inequality: InequalityInputProps
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
   hasNonEmptyEquation: boolean
@@ -69,6 +73,8 @@ export function Workspace({
   displayInterval,
   parametric,
   implicit,
+  piecewise,
+  inequality,
   sampling,
   viewOptions,
   hasNonEmptyEquation,
@@ -105,6 +111,8 @@ export function Workspace({
           intervalValidation={intervalValidation}
           parametric={parametric}
           implicit={implicit}
+          piecewise={piecewise}
+          inequality={inequality}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}
