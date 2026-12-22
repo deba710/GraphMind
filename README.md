@@ -5,7 +5,7 @@
 [![Frontend](https://img.shields.io/badge/Frontend-React_19_%7C_TypeScript_%7C_Plotly.js-1b2828?style=flat-square)](#technology-stack)
 [![Backend](https://img.shields.io/badge/Backend-Python_3.12_%7C_SymPy-1b2828?style=flat-square)](#technology-stack)
 
-GraphMind is a full-stack mathematical graphing and symbolic equation-analysis platform. It pairs a React, TypeScript, and Plotly.js workspace with a FastAPI and SymPy engine designed to evaluate expressions safely, sample curves adaptively, analyze real-number domains, and render discontinuities without connecting graphs across asymptotes or undefined regions.
+GraphMind is a full-stack mathematical graphing and symbolic equation-analysis platform. It pairs a React, TypeScript, and Plotly.js workspace with a FastAPI and SymPy engine designed to evaluate expressions safely without `eval()`, sample curves adaptively, analyze real-number domains and discontinuities, and render Cartesian, Parametric, Implicit, Piecewise, and Inequality graphs.
 
 - **Live Frontend:** https://graphmind-public.vercel.app/
 - **Backend API:** https://graphmind-u5h7.onrender.com/ ([Health check](https://graphmind-u5h7.onrender.com/health))
@@ -17,39 +17,30 @@ GraphMind is a full-stack mathematical graphing and symbolic equation-analysis p
 
 Many lightweight browser plotters evaluate arbitrary user strings with `eval()`, connect consecutive numeric samples straight across poles or jumps, and perform little or no symbolic analysis. GraphMind separates interactive visualization from mathematical computation:
 
-1. **Safe evaluation without `eval()`:** User expressions are syntax-checked on the frontend with a lexical tokenizer and recursive-descent parser, then parsed on the backend using Python's `ast` module with strict node, operator, constant, and single-argument function whitelists.
-2. **Discontinuity-aware plotting:** The backend combines numerical root-finding on denominators, SymPy `singularities` enumeration (including periodic trigonometric poles), and one-sided `sympy.limit` checks. The frontend splits Plotly traces at both `null` coordinates and straddled asymptote/jump locations so curves never draw false connecting lines across singularities.
-3. **Readable asymptote framing:** Near vertical asymptotes (such as `tan(x)` under adaptive sampling), extreme finite y-values are preserved in the trace data while a percentile/IQR initial y-range keeps the main curve legible until the user zooms or pans.
-
----
-
-## Screenshots
-
-> _Optional screenshots of the light/dark GraphMind workspace can be added here later._
+1. **Safe evaluation without `eval()`:** User expressions are syntax-checked on the frontend with dedicated recursive-descent/lexical validators, then parsed on the backend using Python's `ast` module with strict node, operator, constant, and function whitelists.
+2. **Discontinuity-aware plotting:** Across explicit, parametric, and piecewise modes, the backend combines numerical root-finding, SymPy `singularities` enumeration, and one-sided `sympy.limit` checks. The frontend splits Plotly traces at `null` coordinates and singularity locations so curves never draw false connecting lines across asymptotes or jumps.
+3. **Five interactive frontend graph modes:** Supports **Cartesian** (`y = f(x)`), **Parametric** (`x(t), y(t)`), **Implicit** (`F(x, y) = 0`), **Piecewise** (conditional branches), and **Inequality** (1D explicit, 2D implicit, and compound `AND` inequalities). **Polar** (`r(theta)`) is implemented on the backend (`POST /api/v1/polar`) and is not yet integrated into the frontend UI.
 
 ---
 
 ## Current Implemented Features
 
-### Equation Workspace (Frontend)
-- **Multi-equation management:** Add, edit, toggle visibility, and delete equations with stable IDs and distinct palette colors; resetting the last remaining equation clears it instead of removing the row (`frontend/src/hooks/useEquations.ts`).
-- **Safe client-side syntax validation:** Immediate feedback distinguishing empty inputs, syntax-checked expressions, and syntax errors, plus a collapsible inline syntax reference (`frontend/src/validation/expressionValidator.ts`, `frontend/src/components/equation/EquationEditor.tsx`).
-- **Interval & sampling controls:** String-backed `x min` and `x max` controls supporting negative numbers, decimals, and temporary empty states without snapping to zero, with strict finite `x_min < x_max` checks, configurable sample counts (`2–10000`), and an `Adaptive` sampling toggle (`frontend/src/hooks/useIntervalState.ts`, `frontend/src/components/equation/EquationPanel.tsx`).
+### Graph Modes (Frontend + Backend)
+- **Cartesian (`y = f(x)`):** Multi-equation management with per-equation visibility, color palettes, adaptive or uniform sampling (`2–10000` points), symbolic domain serialization, removable-hole markers, and asymptote guides.
+- **Parametric (`x(t), y(t)`):** Independent `x(t)` and `y(t)` expressions over `[t_min, t_max]`, strict `t`-ordered curve rendering (preserving loops and self-intersections), equal aspect ratio, and component-wise parameter domain/discontinuity analysis.
+- **Implicit (`F(x, y) = 0`):** Supports both `LHS = RHS` and bare `F(x, y)` expressions over independent `[x_min, x_max]` and `[y_min, y_max]` bounds (`2–400` grid resolution), Marching Squares contour extraction with bilinear saddle disambiguation, and equal aspect ratio.
+- **Piecewise Functions:** Supports `1–20` conditional branches (`x < 0`, `0 <= x < 3`, `3 >= x > 0`, isolated points `x = 2`, constant symbolic bounds like `pi` and `e`), sweep-line overlap validation, open/closed endpoint markers, per-branch discontinuity breaks, and a `50,000`-point request-wide generation budget.
+- **Inequalities:**
+  - **Explicit 1D inequalities** (e.g., `y > x^2`, `y <= 2x + 1`).
+  - **Implicit 2D inequalities** (e.g., `x^2 + y^2 <= 25`, `1/(x - y) > 1`) with equal aspect ratio.
+  - **Compound inequalities (`AND`)**: Combine `1–10` inequality conditions with logical `AND` over `[x_min, x_max] × [y_min, y_max]` at `20–200` grid resolution. When `region_grid` is returned, it renders as a shaded `heatmap`; when `region_grid` is `null` (for incomplete or budget-limited results), region shading is omitted and the Analysis Panel reports `Unavailable (not plotted)`. Zero-level boundaries render as solid lines for inclusive operators (`<=`, `>=`) and dashed lines for strict operators (`<`, `>`), while domain exclusions render as dotted lines (`#dc2626`) with `connectgaps: false`.
+- **Polar (Backend only):** `POST /api/v1/polar` evaluates `r(theta)` over `[theta_min, theta_max]` and returns `theta`, `r`, `x`, `y` coordinates alongside polar discontinuity analysis. Not yet wired into the frontend mode selector.
 
-### Interactive Graph Workspace (Frontend)
-- **Plotly.js rendering:** Lazy-loaded `plotly.js-dist-min` canvas supporting drag-pan, scroll-zoom, toolbar **Zoom in / Zoom out / Reset viewport**, and responsive resizing via `ResizeObserver` (`frontend/src/components/graph/PlotlyCanvas.tsx`, `frontend/src/components/graph/GraphWorkspace.tsx`).
-- **Discontinuity-safe traces:** Sets `connectgaps: false`, collapses undefined regions, and inserts `null` breaks whenever samples cross backend-reported `vertical_asymptote`, `jump_discontinuity`, or `unknown` singularities (`frontend/src/utils/plotlyTransform.ts`).
-- **Concurrency & error handling:** Parallel per-equation `POST /api/v1/graph` requests with `AbortController` cancellation, generation tracking to discard stale responses, 30-second request timeouts, and structured FastAPI/network error banners (`frontend/src/hooks/useGraphPlot.ts`, `frontend/src/services/graphApi.ts`).
-- **Workspace UX:** Light and dark themes persisted in `localStorage`, expandable center canvas mode, and header toggles for grid lines, coordinate axes, and tick labels (`frontend/src/hooks/useTheme.ts`, `frontend/src/components/layout/AppHeader.tsx`).
-
-### Computational Engine & API (Backend)
-- **AST-restricted parser & evaluator:** Converts validated Python AST expressions into both fast numerical evaluation and SymPy symbolic expressions (`backend/engine/equation_engine.py`).
-- **Adaptive coordinate sampling:** Optional recursive midpoint subdivision (`MAX_ADAPTIVE_DEPTH = 8`, `MAX_COORDINATES = 50000`) guided by absolute and relative linearity tolerances (`backend/engine/equation_engine.py`).
-- **Symbolic real-domain analysis:** Computes real-number domains via `sympy.calculus.util.continuous_domain`, serializing intervals, unions, finite sets, and boundary inclusion—explicitly returning `status: "unresolved"` when a domain set representation is unsupported (`backend/engine/domain_analyzer.py`).
-- **Discontinuity classification:** Detects denominator roots (subdivision, bisection, golden-section minimization) and symbolic singularities, classifying them via one-sided `sympy.limit` into `vertical_asymptote`, `removable` (with `limit_value` and `missing_point`), `jump_discontinuity`, or `unknown`.
-- **Production hardening:** `CORSMiddleware` via environment variables, `GET /health`, Pydantic bounds on equation length (`1–500`), interval finiteness/ordering, and structured `400`/`422`/`500` JSON responses (`backend/main.py`).
-
-> **Note on Analysis Panel:** While the backend already computes and returns `domain` and `discontinuities` in every `/api/v1/graph` response, the right-hand **Analysis** panel in the UI (`frontend/src/components/analysis/AnalysisPanel.tsx`) currently displays placeholder sections awaiting Milestone F4 integration.
+### Analysis Panel & Workspace UX (Frontend)
+- **Mode-aware Analysis Panel (`frontend/src/components/analysis/AnalysisPanel.tsx`):** Displays real-domain intervals, boundary inclusion, discontinuity classifications, sampling/evaluation budgets, piecewise branch/endpoint summaries, inequality boundary/exclusion summaries, and explicit warnings for incomplete or budget-exhausted results (`Outdated`, `Partial`, `Error`, and `region_grid` unavailability).
+- **Interactive Plotly.js Canvas:** Lazy-loaded `plotly.js-dist-min` with drag-pan, scroll-zoom, pinch-zoom, toolbar **Zoom in / Zoom out / Reset viewport**, and responsive resizing via `ResizeObserver`.
+- **Concurrency & State Preservation:** Mode-isolated `AbortController` request cancellation, generation guards, 30-second timeouts, retry handling, and preservation of the last successful graph when a subsequent request fails (while clearly marking the analysis status as `Error` / `Showing the last successful graph.`).
+- **Workspace Controls:** Light/dark theme persistence (`localStorage`), expandable canvas, and toggles for grid lines, coordinate axes, and tick labels.
 
 ---
 
@@ -57,14 +48,14 @@ Many lightweight browser plotters evaluate arbitrary user strings with `eval()`,
 
 ```mermaid
 flowchart TD
-    A["User input (equations, x-interval, sampling)"] --> B["React equation editor & syntax/interval validators"]
-    B --> C["API client (graphApi.ts with AbortController)"]
-    C -->|"POST /api/v1/graph"| D["FastAPI (Pydantic validation & CORSMiddleware)"]
-    D --> E["AST validation and restricted evaluation"]
-    E --> F["SymPy domain/discontinuity analysis & coordinate generation"]
-    F --> G["JSON response (coordinates, domain, discontinuities)"]
-    G --> H["Plotly transformation (gap splitting & y-range framing)"]
-    H --> I["Interactive Plotly.js graph"]
+    A["User input (Cartesian / Parametric / Implicit / Piecewise / Inequality)"] --> B["Mode-specific React editor & syntax/bounds validators"]
+    B --> C["API client (graphApi.ts with AbortController & runtime validation)"]
+    C -->|"POST /api/v1/{mode}"| D["FastAPI (Pydantic validation & CORSMiddleware)"]
+    D --> E["AST validation and restricted SymPy / NumPy evaluation"]
+    E --> F["Mode engine (sampling, Marching Squares, sweep-line, or region grid)"]
+    F --> G["JSON response (coordinates / polylines / region_grid & metadata)"]
+    G --> H["Plotly transformation & AnalysisPanel formatters"]
+    H --> I["Interactive Plotly.js graph & Analysis sidebar"]
 ```
 
 ---
@@ -74,117 +65,122 @@ flowchart TD
 | Area | Stack | Purpose |
 | --- | --- | --- |
 | **Frontend UI** | React `19.3`, TypeScript `~7.0`, Vite `8.4` | Component architecture, strict typing, bundling & dev proxy |
-| **Styling & Icons** | Tailwind CSS `4.3`, Lucide React | Workspace layout, light/dark themes, scientific icons |
-| **Math Typography** | KaTeX `0.19` | Mathematical labels (`y =`, axis symbols, interval badges) |
-| **Graphing** | Plotly.js (`plotly.js-dist-min` `4.3`) | Interactive Cartesian plotting, zoom/pan, hover readouts |
+| **Styling & Icons** | Tailwind CSS `4.3`, Lucide React | Responsive workspace layout, light/dark themes, icons |
+| **Math Typography** | KaTeX `0.19` | Mathematical labels and interval typography |
+| **Graphing** | Plotly.js (`plotly.js-dist-min` `4.3`) | Interactive curves, heatmaps, markers, zoom/pan, hover readouts |
 | **Backend API** | Python `3.12.10`, FastAPI `0.167`, Pydantic `2.14`, Uvicorn `0.56` | HTTP API, request validation, CORS, ASGI serving |
 | **Math Engine** | SymPy `1.14`, NumPy `2.5`, SciPy `1.18` | Symbolic domain/limit analysis and numerical computation |
 | **Testing & Linting** | `pytest` `9.2`, `httpx2` `2.18`, Node `node:test`, `oxlint` `1.94` | Backend API/engine tests, frontend unit tests, static linting |
 
 ---
 
-## Supported Mathematical Syntax
-
-Validated consistently by both `frontend/src/validation/expressionValidator.ts` and `backend/engine/equation_engine.py`:
-
-| Category | Supported Syntax | Notes |
-| --- | --- | --- |
-| **Variable & Assignment** | `x`, optional leading `y =` or `Y =` | Lowercase `x` only |
-| **Constants** | `pi`, `e` | Lowercase only |
-| **Numbers** | Integers, decimals (`3.14`, `.5`), scientific notation (`1e-5`, `1E-5`) | Decimal literals only |
-| **Binary Operators** | `+`, `-`, `*`, `/`, `^`, `**`, `%` | Both `^` and `**` map to exponentiation |
-| **Unary Operators** | `+`, `-` | e.g. `-x^2`, `x^-2` |
-| **Functions (1 argument)** | `sin`, `cos`, `tan`, `exp`, `log`, `sqrt`, `abs` | Must use parentheses, e.g. `sin(x)` |
-| **Implicit Multiplication** | `2x`, `3(x+1)`, `x(x+1)`, `(x+1)x`, `(x+1)(x-2)` | Explicit `*` is required before functions and constants (e.g. `2*sin(x)`, `2*pi`) |
-
----
-
 ## API Reference
 
-### `GET /`
-Returns basic service status (`200 OK`):
+All `POST` endpoints return:
+- `400 Bad Request` on invalid mathematical syntax, invalid conditions, or engine `ValueError` (`{ "detail": "..." }`).
+- `422 Unprocessable Entity` on Pydantic schema validation errors (blank/oversized expressions, non-finite or inverted bounds, out-of-range `samples`/`resolution`).
+- `500 Internal Server Error` with a sanitized JSON message.
 
-```json
-{
-  "project": "GraphMind",
-  "message": "Mathematical Engine is running!",
-  "status": "online"
-}
-```
-
-### `GET /health`
-Lightweight unauthenticated health check for deployment probes (`200 OK`):
-
-```json
-{
-  "status": "ok"
-}
-```
+### `GET /` and `GET /health`
+- `GET /` returns basic service metadata (`200 OK`).
+- `GET /health` returns `{"status": "ok"}` (`200 OK`) for deployment health checks.
 
 ### `POST /api/v1/graph`
-Evaluates an equation over `[x_min, x_max]` and returns sampled coordinates alongside symbolic domain and discontinuity analysis.
+Evaluates an explicit Cartesian equation `y = f(x)` over `[x_min, x_max]` and returns sampled coordinates, symbolic domain analysis, and discontinuity classifications.
 
-**Request Body (`GraphRequest`):**
-
-| Field | Type | Default | Constraints |
-| --- | --- | --- | --- |
-| `equation` | `string` | _required_ | `1–500` chars, non-blank |
-| `x_min` | `number` | `-10` | Finite, `< x_max` |
-| `x_max` | `number` | `10` | Finite, `> x_min` |
-| `samples` | `integer` | `500` | `2–10000` |
-| `adaptive` | `boolean` | `false` | Enables adaptive subdivision |
-
-**Example Request:**
+- **Request (`GraphRequest`):** `equation` (required, `1–500` chars, non-blank), `x_min` (default `-10`, finite, `< x_max`), `x_max` (default `10`, finite, `> x_min`), `samples` (default `500`, `2–10000`), `adaptive` (default `false`).
 
 ```json
 {
   "equation": "1/x",
   "x_min": -10,
   "x_max": 10,
-  "samples": 3,
+  "samples": 500,
   "adaptive": false
 }
 ```
 
-**Example Response (`200 OK`):**
+### `POST /api/v1/parametric`
+Evaluates parametric curves `(x(t), y(t))` over `[t_min, t_max]` and returns `t`-ordered coordinates, shared/component parameter domains, discontinuity metadata, and sampling completeness.
+
+- **Request (`ParametricGraphRequest`):** `x_expression` (required, `1–500` chars, non-blank), `y_expression` (required, `1–500` chars, non-blank), `t_min` (default `-10`, finite, `< t_max`), `t_max` (default `10`, finite, `> t_min`), `samples` (default `500`, `2–10000`), `adaptive` (default `false`).
 
 ```json
 {
-  "success": true,
-  "equation": "1/x",
-  "adaptive": false,
-  "total_points": 3,
-  "coordinates": [
-    { "x": -10.0, "y": -0.1 },
-    { "x": 0.0, "y": null },
-    { "x": 10.0, "y": 0.1 }
-  ],
-  "interval": {
-    "x_min": -10.0,
-    "x_max": 10.0
-  },
-  "domain": {
-    "status": "success",
-    "equation": "1/x",
-    "domain": {
-      "type": "union",
-      "components": [
-        { "type": "interval", "start": "-oo", "end": 0, "left_included": false, "right_included": false },
-        { "type": "interval", "start": 0, "end": "oo", "left_included": false, "right_included": false }
-      ]
-    },
-    "boundaries": [{ "value": 0, "included": false }]
-  },
-  "discontinuities": [
-    { "x": 0.0, "type": "vertical_asymptote" }
-  ]
+  "x_expression": "cos(t)",
+  "y_expression": "sin(t)",
+  "t_min": 0,
+  "t_max": 6.283185307179586,
+  "samples": 500,
+  "adaptive": false
 }
 ```
 
-**Error Responses:**
-- `400 Bad Request`: Invalid mathematical syntax or engine `ValueError` (`{ "detail": "..." }`).
-- `422 Unprocessable Entity`: Request schema validation failure (blank/oversized equation, non-finite or inverted interval, `samples` out of range).
-- `500 Internal Server Error`: Safe generic JSON `{ "detail": "Internal server error while processing graph request" }` with details logged server-side.
+### `POST /api/v1/polar` _(Backend only)_
+Evaluates polar equations `r(theta)` over `[theta_min, theta_max]` and converts them into `(theta, r, x, y)` coordinates with polar discontinuity analysis. Not yet integrated into the frontend UI.
+
+- **Request (`PolarGraphRequest`):** `r_expression` (required, `1–500` chars, non-blank), `theta_min` (default `0.0`, finite, `< theta_max`), `theta_max` (default `2 * pi`, finite, `> theta_min`), `samples` (default `500`, `2–10000`), `adaptive` (default `false`).
+
+```json
+{
+  "r_expression": "2 + 2*cos(theta)",
+  "theta_min": 0,
+  "theta_max": 6.283185307179586,
+  "samples": 500,
+  "adaptive": false
+}
+```
+
+### `POST /api/v1/implicit`
+Extracts zero-level contour polylines for `F(x, y) = 0` over `[x_min, x_max] × [y_min, y_max]` using Marching Squares with bilinear saddle disambiguation and evaluation budget tracking.
+
+- **Request (`ImplicitGraphRequest`):** `expression` (required, `1–500` chars, non-blank), `x_min` (default `-10.0`, finite, `< x_max`), `x_max` (default `10.0`, finite, `> x_min`), `y_min` (default `-10.0`, finite, `< y_max`), `y_max` (default `10.0`, finite, `> y_min`), `resolution` (default `150`, `2–400`).
+
+```json
+{
+  "expression": "x^2 + y^2 = 25",
+  "x_min": -10,
+  "x_max": 10,
+  "y_min": -10,
+  "y_max": 10,
+  "resolution": 150
+}
+```
+
+### `POST /api/v1/piecewise`
+Evaluates `1–20` conditional branches over `[x_min, x_max]`, validating interval overlaps via sweep-line and returning per-branch coordinates, open/closed endpoints, discontinuity markers, and a `50,000`-point budget status.
+
+- **Request (`PiecewiseGraphRequest`):** `pieces` (required, `1–20` items of `{ expression, condition }`, each `1–500` chars, non-blank), `x_min` (default `-10.0`, finite, `< x_max`), `x_max` (default `10.0`, finite, `> x_min`), `samples` (default `500`, `2–10000`), `adaptive` (default `false`).
+
+```json
+{
+  "pieces": [
+    { "expression": "x^2", "condition": "x < 0" },
+    { "expression": "2x + 1", "condition": "0 <= x < 3" },
+    { "expression": "5", "condition": "x >= 3" }
+  ],
+  "x_min": -10,
+  "x_max": 10,
+  "samples": 500,
+  "adaptive": false
+}
+```
+
+### `POST /api/v1/inequality`
+Evaluates explicit 1D, implicit 2D, or compound `AND` inequalities (`<`, `<=`, `>`, `>=`) over `[x_min, x_max] × [y_min, y_max]`, returning `kind`, `region_grid` (or `null` when unavailable/budget-limited), zero-level `boundaries`, `domain_exclusions`, `explicit_branches`, and budget/uncertainty `metadata`.
+
+- **Request (`InequalityGraphRequest`):** `expressions` (required, `1–10` strings combined with `AND`, each `1–500` chars, non-blank), `x_min` (default `-10.0`, finite, `< x_max`), `x_max` (default `10.0`, finite, `> x_min`), `y_min` (default `-10.0`, finite, `< y_max`), `y_max` (default `10.0`, finite, `> y_min`), `resolution` (default `120`, `20–200`).
+
+```json
+{
+  "expressions": ["y > x^2", "y < 2*x + 3"],
+  "x_min": -5,
+  "x_max": 5,
+  "y_min": -2,
+  "y_max": 10,
+  "resolution": 120
+}
+```
 
 ---
 
@@ -200,57 +196,43 @@ GraphMind/
 │   ├── requirements.txt
 │   ├── requirements-dev.txt
 │   ├── engine/
-│   │   ├── __init__.py
 │   │   ├── domain_analyzer.py
-│   │   └── equation_engine.py
-│   └── tests/
-│       ├── test_api.py
-│       ├── test_discontinuity_limits.py
-│       ├── test_domain_analyzer.py
-│       ├── test_domain_aware_discontinuities.py
-│       ├── test_equation_engine.py
-│       ├── test_symbolic_singularities.py
-│       └── test_unified_analysis.py
+│   │   ├── equation_engine.py
+│   │   ├── implicit_engine.py
+│   │   ├── inequality_engine.py
+│   │   ├── parametric_engine.py
+│   │   ├── piecewise_engine.py
+│   │   └── polar_engine.py
+│   └── tests/                 # pytest engine & API suites
 └── frontend/
     ├── .env.example
-    ├── .gitignore
     ├── .oxlintrc.json
     ├── index.html
     ├── package.json
-    ├── package-lock.json
     ├── tsconfig.json
-    ├── tsconfig.app.json
-    ├── tsconfig.node.json
-    ├── tsconfig.test.json
+    ├── vercel.json
     ├── vite.config.ts
-    ├── public/
-    │   ├── favicon.svg
-    │   └── icons.svg
     ├── src/
     │   ├── App.tsx
     │   ├── index.css
     │   ├── main.tsx
-    │   ├── vite-env.d.ts
     │   ├── components/
-    │   │   ├── analysis/
-    │   │   ├── common/
-    │   │   ├── equation/
-    │   │   ├── graph/
-    │   │   └── layout/
-    │   ├── hooks/
-    │   ├── services/
-    │   ├── types/
-    │   ├── utils/
-    │   └── validation/
-    └── tests/
-        ├── expressionValidator.test.ts
-        ├── graphApi.test.ts
-        └── plotlyTransform.test.ts
+    │   │   ├── analysis/      # AnalysisPanel & AnalysisSection
+    │   │   ├── common/        # MathText
+    │   │   ├── equation/      # Cartesian, Parametric, Implicit, Piecewise, Inequality editors
+    │   │   ├── graph/         # GraphWorkspace & PlotlyCanvas
+    │   │   └── layout/        # AppHeader & Workspace
+    │   ├── hooks/             # Workspace state, theme, and per-mode plot hooks
+    │   ├── services/          # graphApi.ts & runtime response validators
+    │   ├── types/             # Workspace & analysis TypeScript types
+    │   ├── utils/             # Plotly transforms, formatters, and state transitions
+    │   └── validation/        # Client-side expression, interval, and mode validators
+    └── tests/                 # node:test unit & integration contract suites
 ```
 
 ---
 
-## Local Setup
+## Local Setup (Windows PowerShell)
 
 ### Prerequisites
 - **Python:** `3.12.10` (see `backend/.python-version`)
@@ -258,31 +240,28 @@ GraphMind/
 
 ### 1. Backend Setup
 
-**Windows (PowerShell):**
+**Fresh installation (first-time setup):**
 
 ```powershell
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
-uvicorn main:app --reload --port 8000
-```
-
-**macOS / Linux:**
-
-```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements-dev.txt
-uvicorn main:app --reload --port 8000
 ```
 
 > For production runtime only (without `pytest`/`httpx2`), install `pip install -r requirements.txt`.
 
+**Normal development startup:**
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python -m uvicorn main:app --reload
+```
+
 ### 2. Frontend Setup
 
-In a separate terminal:
+In a separate PowerShell terminal:
 
 ```powershell
 cd frontend
@@ -290,7 +269,7 @@ npm install
 npm run dev
 ```
 
-By default in local development (`npm run dev`), leaving `VITE_API_BASE_URL` unset routes `/api/*` requests through Vite's proxy (`frontend/vite.config.ts`) to `http://127.0.0.1:8000`. In production on Vercel, leaving `VITE_API_BASE_URL` unset routes `/api/*` and `/health` same-origin through `frontend/vercel.json` rewrites. To target a different backend explicitly (optional locally and in production), create `frontend/.env` from `frontend/.env.example`:
+By default in local development (`npm run dev`), leaving `VITE_API_BASE_URL` unset routes `/api/*` requests through Vite's proxy (`frontend/vite.config.ts`) to `http://127.0.0.1:8000`. In production on Vercel, leaving `VITE_API_BASE_URL` unset routes `/api/*` and `/health` same-origin through `frontend/vercel.json` rewrites. To target a different backend explicitly, create `frontend/.env` from `frontend/.env.example`:
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:8000
@@ -298,39 +277,34 @@ VITE_API_BASE_URL=http://127.0.0.1:8000
 
 ---
 
-## Testing, Linting & Production Build
+## Development & Verification
 
-### Backend Tests (96 tests)
+### Backend Tests
 
-From `backend/` with the virtual environment activated:
-
-```powershell
-pytest -v
-```
-
-Or without activating (Windows PowerShell):
+From `backend/` (with `venv` activated, or directly via `.\venv\Scripts\python.exe`):
 
 ```powershell
-Set-Location backend
 .\venv\Scripts\python.exe -m pytest -v
 ```
 
-### Frontend Unit Tests, Linting & Build
+### Frontend Tests, Typecheck, Lint & Production Build
 
 From `frontend/`:
 
 ```powershell
-# Run frontend unit tests (57 tests via Node's built-in test runner)
-node --test tests\expressionValidator.test.ts tests\plotlyTransform.test.ts tests\graphApi.test.ts
+# Run all frontend unit and integration-contract tests
+$testFiles = Get-ChildItem tests -Filter *.test.ts | ForEach-Object { "tests/$($_.Name)" }
+node --test $testFiles
 
-# Run static linter (oxlint)
+# TypeScript check
+npx tsc -b
+
+# Static linter (oxlint)
 npm run lint
 
-# Typecheck (tsc -b) and build production bundle (dist/)
+# Typecheck + production bundle (dist/)
 npm run build
 ```
-
-*(On macOS/Linux, replace `\` with `/` in the `node --test` paths.)*
 
 ---
 
@@ -344,10 +318,9 @@ GraphMind is deployed with a split static-frontend and ASGI-backend architecture
 | **Backend** | Render | Root Directory: `backend` · Python: `3.12.10` · Build: `pip install -r requirements.txt` · Start: `uvicorn main:app --host 0.0.0.0 --port $PORT` · Health Check: `/health` |
 
 ### Environment Variables
-
 - **Vercel (`frontend`)**:
   - **Production API Route (`frontend/vercel.json`):** Same-origin rewrites forward `/api/:path*` and `/health` to `https://graphmind-u5h7.onrender.com` without requiring a Vercel environment variable.
-  - `VITE_API_BASE_URL` _(optional)_ — Public HTTPS URL of an alternate Render backend (no trailing slash, path, query, or hash), useful for a staging Preview backend. When unset, the frontend uses relative same-origin paths.
+  - `VITE_API_BASE_URL` _(optional)_ — Public HTTPS URL of an alternate Render backend (no trailing slash, path, query, or hash). When unset, the frontend uses relative same-origin paths.
 - **Render (`backend`)**:
   - `PYTHON_VERSION` — `3.12.10`
   - `CORS_ORIGINS` — Comma-separated allowed frontend origins (e.g. `https://graphmind-public.vercel.app`)
@@ -357,20 +330,10 @@ GraphMind is deployed with a split static-frontend and ASGI-backend architecture
 
 ## Current Limitations
 
-- **Frontend Analysis panel is a placeholder:** The backend computes and returns `domain` and `discontinuities`, but the right-hand UI panel (`AnalysisPanel.tsx`) and plot markers for holes/asymptotes are not wired yet.
+- **Polar UI not yet integrated:** `POST /api/v1/polar` is implemented and tested on the backend, but Polar mode is not yet exposed in the frontend mode selector.
 - **Render free-tier cold starts:** After periods of inactivity, the first request to the Render backend may experience a cold-start delay (30+ seconds) or temporary `502`/`503` gateway responses while the service wakes.
-- **Implicit multiplication scope:** `2x` and `3(x+1)` are supported, whereas constants and named functions require explicit `*` (e.g. `2*sin(x)` and `2*pi`).
-- **Single-equation API requests:** `/api/v1/graph` evaluates one equation per request; multi-equation workspaces issue parallel requests from the frontend.
+- **Numerical & budget bounds:** Implicit (`2–400` resolution) and Inequality (`20–200` resolution, `250,000` evaluation cap) rely on bounded numerical grids and normal probing; incomplete or uncertain results are surfaced explicitly in the Analysis Panel.
 - **No license file:** No `LICENSE` file is currently present in the repository.
-
----
-
-## Future Roadmap
-
-Planned next steps building on the existing F1–F3 foundation:
-
-- **F4 — Analysis Panel & Visual Markers:** Display structured real-domain intervals, boundaries, discontinuity classifications, and limits in the right-hand Analysis panel, and render visual markers (such as open-circle markers at removable discontinuities and asymptote guides) on the Plotly canvas.
-- **Extended Mathematical & Workspace Features:** Expanded function/expression support, richer coordinate inspection, and saved/shareable graph states.
 
 ---
 
