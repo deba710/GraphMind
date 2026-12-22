@@ -448,9 +448,10 @@ class ExpressionParser {
 
 export function validateExpressionSyntax(
   rawExpression: string,
-  options?: { variable?: ExpressionVariable },
+  options?: { variable?: ExpressionVariable; allowAssignmentPrefix?: boolean },
 ): ExpressionValidationResult {
   const variable: ExpressionVariable = options?.variable ?? 'x'
+  const allowAssignmentPrefix = options?.allowAssignmentPrefix ?? true
 
   if (!rawExpression.trim()) {
     return {
@@ -460,7 +461,9 @@ export function validateExpressionSyntax(
   }
 
   try {
-    const normalized = stripOptionalLeadingAssignment(rawExpression, variable)
+    const normalized = allowAssignmentPrefix
+      ? stripOptionalLeadingAssignment(rawExpression, variable)
+      : rawExpression.trim()
     const rawTokens = tokenizeExpression(normalized, variable)
     const tokens = insertImplicitMultiplication(rawTokens, variable)
     const parser = new ExpressionParser(tokens, variable)
@@ -481,5 +484,205 @@ export function validateExpressionSyntax(
       status: 'invalid',
       message: 'Invalid equation syntax.',
     }
+  }
+}
+
+function applyConstantFunction(name: string, arg: number): number {
+  switch (name) {
+    case 'sin':
+      return Math.sin(arg)
+    case 'cos':
+      return Math.cos(arg)
+    case 'tan':
+      return Math.tan(arg)
+    case 'exp':
+      return Math.exp(arg)
+    case 'log':
+      return arg > 0 ? Math.log(arg) : Number.NaN
+    case 'sqrt':
+      return arg >= 0 ? Math.sqrt(arg) : Number.NaN
+    case 'abs':
+      return Math.abs(arg)
+    default:
+      throw new ValidationSyntaxError(`Unsupported function "${name}".`)
+  }
+}
+
+class ConstantEvaluator {
+  private readonly tokens: Token[]
+  private cursor = 0
+
+  constructor(tokens: Token[]) {
+    this.tokens = tokens
+  }
+
+  private peek(): Token {
+    return this.tokens[this.cursor] ?? { type: 'eof', value: '', position: -1 }
+  }
+
+  private consume(): Token {
+    const token = this.peek()
+    this.cursor += 1
+    return token
+  }
+
+  evaluate(): number {
+    const value = this.parseAdditive()
+    if (this.peek().type !== 'eof') {
+      throw new ValidationSyntaxError(
+        `Unexpected token "${this.peek().value}".`,
+      )
+    }
+    if (!Number.isFinite(value)) {
+      throw new ValidationSyntaxError('Condition bound must evaluate to a finite number.')
+    }
+    return value
+  }
+
+  private parseAdditive(): number {
+    let left = this.parseMultiplicative()
+    while (
+      this.peek().type === 'op' &&
+      (this.peek().value === '+' || this.peek().value === '-')
+    ) {
+      const op = this.consume().value
+      const right = this.parseMultiplicative()
+      left = op === '+' ? left + right : left - right
+    }
+    return left
+  }
+
+  private parseMultiplicative(): number {
+    let left = this.parseUnary()
+    while (
+      this.peek().type === 'op' &&
+      (this.peek().value === '*' ||
+        this.peek().value === '/' ||
+        this.peek().value === '%')
+    ) {
+      const op = this.consume().value
+      const right = this.parseUnary()
+      if (op === '*') {
+        left *= right
+      } else if (op === '/') {
+        if (right === 0) {
+          throw new ValidationSyntaxError('Condition bound cannot divide by zero.')
+        }
+        left /= right
+      } else {
+        if (right === 0) {
+          throw new ValidationSyntaxError('Condition bound cannot divide by zero.')
+        }
+        left %= right
+      }
+    }
+    return left
+  }
+
+  private parseUnary(): number {
+    if (
+      this.peek().type === 'op' &&
+      (this.peek().value === '+' || this.peek().value === '-')
+    ) {
+      const op = this.consume().value
+      const operand = this.parseUnary()
+      return op === '-' ? -operand : operand
+    }
+    return this.parsePower()
+  }
+
+  private parsePower(): number {
+    const base = this.parsePrimary()
+    if (
+      this.peek().type === 'op' &&
+      (this.peek().value === '^' || this.peek().value === '**')
+    ) {
+      this.consume()
+      const exponent = this.parseUnary()
+      return base ** exponent
+    }
+    return base
+  }
+
+  private parsePrimary(): number {
+    const token = this.peek()
+
+    if (token.type === 'number') {
+      this.consume()
+      return Number(token.value)
+    }
+
+    if (token.type === 'ident') {
+      this.consume()
+      if (token.value === 'x') {
+        throw new ValidationSyntaxError(
+          'Condition bounds must be constant and cannot depend on x.',
+        )
+      }
+      if (SUPPORTED_FUNCTIONS.has(token.value)) {
+        if (this.peek().type !== 'lparen') {
+          throw new ValidationSyntaxError(
+            `Function "${token.value}" must be followed by parentheses.`,
+          )
+        }
+        this.consume()
+        if (this.peek().type === 'rparen') {
+          throw new ValidationSyntaxError(
+            `Function "${token.value}()" requires an argument.`,
+          )
+        }
+        const arg = this.parseAdditive()
+        if (this.peek().type !== 'rparen') {
+          throw new ValidationSyntaxError(
+            `Missing closing parenthesis ')' for ${token.value}(...).`,
+          )
+        }
+        this.consume()
+        return applyConstantFunction(token.value, arg)
+      }
+      if (token.value === 'pi') return Math.PI
+      if (token.value === 'e') return Math.E
+    }
+
+    if (token.type === 'lparen') {
+      this.consume()
+      if (this.peek().type === 'rparen') {
+        throw new ValidationSyntaxError('Parentheses cannot be empty.')
+      }
+      const inner = this.parseAdditive()
+      if (this.peek().type !== 'rparen') {
+        throw new ValidationSyntaxError("Missing closing parenthesis ')'.")
+      }
+      this.consume()
+      return inner
+    }
+
+    if (token.type === 'eof') {
+      throw new ValidationSyntaxError('Condition bound ended unexpectedly.')
+    }
+
+    throw new ValidationSyntaxError(
+      `Invalid token "${token.value}" in condition bound.`,
+    )
+  }
+}
+
+export function evaluateConstantExpression(
+  rawBound: string,
+): { ok: true; value: number } | { ok: false; message: string } {
+  const trimmed = rawBound.trim()
+  if (!trimmed) {
+    return { ok: false, message: 'Condition bound cannot be empty.' }
+  }
+  try {
+    const rawTokens = tokenizeExpression(trimmed, 'x')
+    const tokens = insertImplicitMultiplication(rawTokens, 'x')
+    const evaluator = new ConstantEvaluator(tokens)
+    return { ok: true, value: evaluator.evaluate() }
+  } catch (error) {
+    if (error instanceof ValidationSyntaxError) {
+      return { ok: false, message: error.message }
+    }
+    return { ok: false, message: 'Invalid condition bound.' }
   }
 }
