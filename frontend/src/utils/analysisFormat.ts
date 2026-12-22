@@ -1,9 +1,12 @@
 import type {
   ImplicitResponsePayload,
+  InequalityDomainExclusion,
+  InequalityResponsePayload,
   ParametricDiscontinuity,
   ParametricDomainResult,
   ParametricResponsePayload,
   ParametricSamplingMetadata,
+  PiecewiseResponsePayload,
 } from '../services/graphTypes'
 import type {
   DiscontinuityAnalysisMetadata,
@@ -622,5 +625,350 @@ export function formatImplicitSummary(
     statusLabel,
     statusDetail,
     rejectedCandidates: meta?.rejected_candidates ?? 0,
+  }
+}
+
+export interface FormattedPiecewiseEndpoint {
+  label: string
+  kindLabel: 'Closed' | 'Open'
+  included: boolean
+}
+
+export interface FormattedPiecewiseUnrepresented {
+  boundary: 'start' | 'end' | 'point'
+  xLabel: string
+}
+
+export interface FormattedPiecewiseBranchSummary {
+  expression: string
+  condition: string
+  clippedLabel: string
+  pointCount: number
+  endpoints: FormattedPiecewiseEndpoint[]
+  unrepresentedEndpoints: FormattedPiecewiseUnrepresented[]
+  discontinuityCount: number
+  isComplete: boolean
+}
+
+export interface FormattedPiecewiseSummary {
+  intervalLabel: string
+  pieceCount: number
+  totalPoints: number
+  maxTotalPointsLabel: string
+  pointBudgetExhausted: boolean
+  isComplete: boolean
+  statusLabel: string
+  statusDetail: string
+  totalUnrepresentedEndpoints: number
+  branches: FormattedPiecewiseBranchSummary[]
+}
+
+export function formatPiecewiseSummary(
+  data: PiecewiseResponsePayload | null | undefined,
+): FormattedPiecewiseSummary {
+  const xMin = data?.interval?.x_min
+  const xMax = data?.interval?.x_max
+  const hasValidInterval =
+    typeof xMin === 'number' &&
+    typeof xMax === 'number' &&
+    Number.isFinite(xMin) &&
+    Number.isFinite(xMax) &&
+    xMin < xMax
+
+  const intervalLabel = hasValidInterval
+    ? `[${formatNumericValue(xMin)}, ${formatNumericValue(xMax)}]`
+    : 'Unavailable'
+
+  const rawPieces = Array.isArray(data?.pieces) ? data.pieces : []
+  let totalUnrepresentedEndpoints = 0
+  let hasIncompleteBranch = false
+
+  const branches: FormattedPiecewiseBranchSummary[] = rawPieces.map((piece) => {
+    const clipped = piece.clipped_interval
+    let clippedLabel = 'Outside viewport'
+    if (
+      clipped &&
+      Number.isFinite(clipped.start) &&
+      Number.isFinite(clipped.end)
+    ) {
+      const leftBracket = clipped.left_included ? '[' : '('
+      const rightBracket = clipped.right_included ? ']' : ')'
+      clippedLabel = `${leftBracket}${formatNumericValue(clipped.start)}, ${formatNumericValue(clipped.end)}${rightBracket}`
+    }
+
+    const endpoints: FormattedPiecewiseEndpoint[] = (
+      Array.isArray(piece.endpoints) ? piece.endpoints : []
+    ).map((ep) => ({
+      label: `(${formatNumericValue(ep.x)}, ${formatNumericValue(ep.y)})`,
+      kindLabel: ep.kind === 'closed' || ep.included ? 'Closed' : 'Open',
+      included: Boolean(ep.included),
+    }))
+
+    const unrepresentedEndpoints: FormattedPiecewiseUnrepresented[] = (
+      Array.isArray(piece.unrepresented_endpoints)
+        ? piece.unrepresented_endpoints
+        : []
+    ).map((item) => ({
+      boundary: item.boundary,
+      xLabel: `x = ${formatNumericValue(item.x)}`,
+    }))
+
+    totalUnrepresentedEndpoints += unrepresentedEndpoints.length
+    const branchComplete = Boolean(piece.is_complete)
+    if (!branchComplete) {
+      hasIncompleteBranch = true
+    }
+
+    return {
+      expression: piece.expression,
+      condition: piece.condition,
+      clippedLabel,
+      pointCount: Array.isArray(piece.coordinates) ? piece.coordinates.length : 0,
+      endpoints,
+      unrepresentedEndpoints,
+      discontinuityCount: Array.isArray(piece.discontinuities)
+        ? piece.discontinuities.length
+        : 0,
+      isComplete: branchComplete,
+    }
+  })
+
+  const meta = data?.metadata
+  const pointBudgetExhausted = Boolean(meta?.point_budget_exhausted)
+  const isComplete =
+    Boolean(meta?.is_complete) &&
+    !pointBudgetExhausted &&
+    !hasIncompleteBranch &&
+    totalUnrepresentedEndpoints === 0
+
+  let statusLabel = 'Complete'
+  let statusDetail = 'All piecewise branches and endpoint limits were verified.'
+  if (!meta) {
+    statusLabel = 'Not reported'
+    statusDetail = 'Completeness metadata was not reported.'
+  } else if (pointBudgetExhausted || totalUnrepresentedEndpoints > 0) {
+    statusLabel = 'Point budget exhausted'
+    statusDetail =
+      totalUnrepresentedEndpoints > 0
+        ? `Global point cap reached; ${totalUnrepresentedEndpoints} endpoint coordinate${totalUnrepresentedEndpoints > 1 ? 's' : ''} omitted from curve samples.`
+        : 'Coordinate generation stopped early at the global point cap.'
+  } else if (!isComplete) {
+    statusLabel = 'Incomplete'
+    statusDetail =
+      'One or more piecewise branches or endpoint limits could not be verified as complete.'
+  }
+
+  return {
+    intervalLabel,
+    pieceCount:
+      typeof meta?.piece_count === 'number' && Number.isFinite(meta.piece_count)
+        ? meta.piece_count
+        : branches.length,
+    totalPoints:
+      typeof data?.total_points === 'number' && Number.isFinite(data.total_points)
+        ? data.total_points
+        : 0,
+    maxTotalPointsLabel:
+      typeof meta?.max_total_points === 'number' &&
+      Number.isFinite(meta.max_total_points)
+        ? meta.max_total_points.toLocaleString()
+        : '—',
+    pointBudgetExhausted,
+    isComplete,
+    statusLabel,
+    statusDetail,
+    totalUnrepresentedEndpoints,
+    branches,
+  }
+}
+
+export interface FormattedInequalityExclusion {
+  expression: string
+  kindLabel: string
+  included: boolean
+}
+
+export interface FormattedInequalitySummary {
+  kindLabel: string
+  expressionsLabel: string
+  boundsLabel: string
+  resolutionLabel: string
+  strictnessLabel: string
+  hasRegionGrid: boolean
+  boundaryCount: number
+  exclusionCount: number
+  exclusions: FormattedInequalityExclusion[]
+  evaluationsLabel: string
+  rejectedCandidates: number
+  uncertainBoundaries: number
+  uncertainDomainBoundaries: number
+  budgetExhausted: boolean
+  isComplete: boolean
+  statusLabel: string
+  statusDetail: string
+  stopReasons: string[]
+}
+
+function formatInequalityExclusionKind(
+  kind: InequalityDomainExclusion['kind'],
+): string {
+  switch (kind) {
+    case 'pole':
+      return 'Pole'
+    case 'domain_boundary':
+      return 'Domain boundary'
+    case 'removable_singularity':
+      return 'Removable singularity'
+    default:
+      return 'Exclusion'
+  }
+}
+
+export function formatInequalitySummary(
+  data: InequalityResponsePayload | null | undefined,
+): FormattedInequalitySummary {
+  let kindLabel = 'Unavailable'
+  if (data?.kind === 'explicit_1d') kindLabel = 'Explicit 1D'
+  else if (data?.kind === 'implicit_2d') kindLabel = 'Implicit 2D'
+  else if (data?.kind === 'compound') kindLabel = 'Compound (AND)'
+
+  const expressions = Array.isArray(data?.expressions) ? data.expressions : []
+  const expressionsLabel =
+    expressions.length > 0 ? expressions.join(' AND ') : 'Unavailable'
+
+  const b = data?.bounds
+  const hasValidBounds =
+    typeof b?.x_min === 'number' &&
+    typeof b?.x_max === 'number' &&
+    typeof b?.y_min === 'number' &&
+    typeof b?.y_max === 'number' &&
+    Number.isFinite(b.x_min) &&
+    Number.isFinite(b.x_max) &&
+    Number.isFinite(b.y_min) &&
+    Number.isFinite(b.y_max) &&
+    b.x_min < b.x_max &&
+    b.y_min < b.y_max
+
+  const boundsLabel = hasValidBounds
+    ? `x ∈ [${formatNumericValue(b.x_min)}, ${formatNumericValue(b.x_max)}], y ∈ [${formatNumericValue(b.y_min)}, ${formatNumericValue(b.y_max)}]`
+    : 'Unavailable'
+
+  const resolutionLabel =
+    typeof data?.resolution === 'number' && Number.isFinite(data.resolution)
+      ? `${data.resolution} × ${data.resolution}`
+      : 'Unavailable'
+
+  const boundaries = Array.isArray(data?.boundaries) ? data.boundaries : []
+  let strictnessLabel = 'Unavailable'
+  if (data?.strict === true) {
+    strictnessLabel = 'Strict (< or >)'
+  } else if (data?.strict === false) {
+    strictnessLabel = 'Inclusive (<= or >=)'
+  } else if (data?.strict === null) {
+    const hasStrict = boundaries.some((item) => item.strict)
+    const hasInclusive = boundaries.some((item) => !item.strict)
+    if (hasStrict && hasInclusive) {
+      strictnessLabel = 'Mixed (strict & inclusive)'
+    } else if (hasStrict) {
+      strictnessLabel = 'Strict (< or >)'
+    } else if (hasInclusive) {
+      strictnessLabel = 'Inclusive (<= or >=)'
+    } else {
+      strictnessLabel = 'Compound'
+    }
+  }
+
+  const rawExclusions = Array.isArray(data?.domain_exclusions)
+    ? data.domain_exclusions
+    : []
+  const exclusions: FormattedInequalityExclusion[] = rawExclusions.map(
+    (ex) => ({
+      expression: ex.expression,
+      kindLabel: formatInequalityExclusionKind(ex.kind),
+      included: Boolean(ex.included),
+    }),
+  )
+
+  const hasRegionGrid = Boolean(data?.region_grid)
+  const meta = data?.metadata
+  const budgetExhausted = Boolean(meta?.budget_exhausted)
+  const uncertainBoundaries = meta?.uncertain_boundaries ?? 0
+  const uncertainDomainBoundaries = meta?.uncertain_domain_boundaries ?? 0
+  const rejectedCandidates = meta?.rejected_candidates ?? 0
+
+  const stopReasons: string[] = []
+  const seenReasons = new Set<string>()
+  if (Array.isArray(meta?.stop_reasons)) {
+    for (const raw of meta.stop_reasons) {
+      if (typeof raw !== 'string') continue
+      const formatted = formatStopReason(raw)
+      if (formatted && !seenReasons.has(formatted)) {
+        seenReasons.add(formatted)
+        stopReasons.push(formatted)
+      }
+    }
+  }
+
+  const isComplete =
+    Boolean(meta?.is_complete) &&
+    !budgetExhausted &&
+    uncertainBoundaries === 0 &&
+    uncertainDomainBoundaries === 0 &&
+    hasRegionGrid
+
+  let statusLabel = 'Complete'
+  let statusDetail =
+    'Region grid, boundaries, and domain exclusions completed within budget.'
+  if (!meta) {
+    statusLabel = 'Not reported'
+    statusDetail = 'Completeness metadata was not reported.'
+  } else if (budgetExhausted) {
+    statusLabel = 'Budget limit reached'
+    statusDetail =
+      stopReasons.length > 0
+        ? `Stopped early: ${stopReasons.join(', ')}.`
+        : 'Evaluation or contour budget limit reached; results may be partial.'
+  } else if (uncertainBoundaries > 0 || uncertainDomainBoundaries > 0) {
+    statusLabel = 'Uncertain boundaries'
+    statusDetail =
+      'One or more boundary or domain-exclusion segments could not be classified with certainty.'
+  } else if (!hasRegionGrid) {
+    statusLabel = 'Incomplete (no region grid)'
+    statusDetail = 'Solution region grid is unavailable.'
+  } else if (!isComplete) {
+    statusLabel = 'Incomplete'
+    statusDetail = 'Inequality analysis could not be verified as complete.'
+  }
+
+  const evals =
+    typeof meta?.evaluations_used === 'number' &&
+    Number.isFinite(meta.evaluations_used)
+      ? meta.evaluations_used.toLocaleString()
+      : '—'
+  const maxEvals =
+    typeof meta?.max_evaluations === 'number' &&
+    Number.isFinite(meta.max_evaluations)
+      ? meta.max_evaluations.toLocaleString()
+      : '—'
+
+  return {
+    kindLabel,
+    expressionsLabel,
+    boundsLabel,
+    resolutionLabel,
+    strictnessLabel,
+    hasRegionGrid,
+    boundaryCount: boundaries.length,
+    exclusionCount: exclusions.length,
+    exclusions,
+    evaluationsLabel: `${evals} / ${maxEvals}`,
+    rejectedCandidates,
+    uncertainBoundaries,
+    uncertainDomainBoundaries,
+    budgetExhausted,
+    isComplete,
+    statusLabel,
+    statusDetail,
+    stopReasons,
   }
 }

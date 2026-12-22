@@ -930,7 +930,7 @@ export function computeImplicitViewportRanges(data: ImplicitResponsePayload): {
   }
 }
 
-const PIECEWISE_BRANCH_PALETTE = [
+export const PIECEWISE_BRANCH_PALETTE = [
   '#087f83',
   '#2563eb',
   '#c2410c',
