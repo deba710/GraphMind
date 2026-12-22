@@ -55,14 +55,9 @@ describe('resolveApiBaseUrl', () => {
     )
   })
 
-  it('throws a configuration error in production when VITE_API_BASE_URL is missing or empty', () => {
+  it('returns an empty base URL in production when VITE_API_BASE_URL is missing or empty', () => {
     for (const value of [undefined, '', '   ']) {
-      assert.throws(
-        () => resolveApiBaseUrl(value, false),
-        (error: unknown) =>
-          error instanceof GraphApiError &&
-          error.message.includes('VITE_API_BASE_URL'),
-      )
+      assert.equal(resolveApiBaseUrl(value, false), '')
     }
   })
 
@@ -83,6 +78,9 @@ describe('resolveApiBaseUrl', () => {
       'https://',
       'ftp://graphmind.example.com',
       'ws://graphmind.example.com',
+      'https://graphmind-u5h7.onrender.com,',
+      'https://graphmind-u5h7.onrender.com/api',
+      'https://graphmind-u5h7.onrender.com?x=1',
     ]) {
       assert.throws(() => resolveApiBaseUrl(invalid, false), GraphApiError)
     }
