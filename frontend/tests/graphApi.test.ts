@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   checkBackendHealth,
   fetchEquationGraph,
+  fetchExplicitSurface3D,
   fetchInequalityGraph,
   fetchParametricGraph,
   fetchPiecewiseGraph,
@@ -12,6 +13,10 @@ import {
   resolveApiBaseUrl,
   type GraphRequestPhase,
 } from '../src/services/graphApi.ts'
+import type {
+  ExplicitSurface3DRequest,
+  ExplicitSurface3DResponse,
+} from '../src/services/surface3dTypes.ts'
 import type {
   GraphRequestPayload,
   InequalityRequestPayload,
@@ -1194,5 +1199,167 @@ describe('fetchPolarGraph', () => {
         }),
       (err: unknown) => err instanceof Error && err.name === 'AbortError',
     )
+  })
+})
+
+const SURFACE3D_PAYLOAD: ExplicitSurface3DRequest = {
+  expression: 'z = x^2 + y^2',
+  x_min: -1,
+  x_max: 1,
+  y_min: -1,
+  y_max: 1,
+  nx: 3,
+  ny: 3,
+}
+
+function makeSurface3DResponse(): ExplicitSurface3DResponse {
+  return {
+    schema_version: '1.0',
+    success: true,
+    coordinate_system: 'z_up_right_handed',
+    expression: 'z = x^2 + y^2',
+    normalized_expression: 'x**2 + y**2',
+    bounds: {
+      x_min: -1,
+      x_max: 1,
+      y_min: -1,
+      y_max: 1,
+      z_min: 0,
+      z_max: 2,
+    },
+    nx: 3,
+    ny: 3,
+    x_values: [-1, 0, 1],
+    y_values: [-1, 0, 1],
+    z_grid: [
+      [2, 1, 2],
+      [1, 0, 1],
+      [2, 1, 2],
+    ],
+    metadata: {
+      method: 'uniform_grid',
+      evaluations_used: 9,
+      max_evaluations: 100_000,
+      finite_points: 9,
+      null_points: 0,
+      is_complete: true,
+      budget_exhausted: false,
+      stop_reasons: [],
+    },
+  }
+}
+
+describe('fetchExplicitSurface3D', () => {
+  it('posts to /api/v1/3d/explicit and returns validated response', async () => {
+    let calledUrl = ''
+    let calledMethod = ''
+    let calledBody = ''
+
+    const response = await fetchExplicitSurface3D(SURFACE3D_PAYLOAD, undefined, {
+      isDev: true,
+      fetchFn: async (input, init) => {
+        calledUrl = String(input)
+        calledMethod = init?.method ?? ''
+        calledBody = String(init?.body ?? '')
+        return new Response(JSON.stringify(makeSurface3DResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+
+    assert.equal(calledUrl, '/api/v1/3d/explicit')
+    assert.equal(calledMethod, 'POST')
+    assert.deepEqual(JSON.parse(calledBody), SURFACE3D_PAYLOAD)
+    assert.equal(response.coordinate_system, 'z_up_right_handed')
+    assert.equal(response.z_grid[1][1], 0)
+  })
+
+  it('rejects malformed 3D payloads with non-retryable 502 GraphApiError', async () => {
+    const badGrid = makeSurface3DResponse() as unknown as Record<string, unknown>
+    badGrid.z_grid = [[1, 2]]
+
+    await assert.rejects(
+      () =>
+        fetchExplicitSurface3D(SURFACE3D_PAYLOAD, undefined, {
+          isDev: true,
+          maxRetries: 0,
+          fetchFn: async () =>
+            new Response(JSON.stringify(badGrid), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 502 &&
+        err.retryable === false,
+    )
+  })
+
+  it('propagates HTTP 400 errors and supports AbortController cancellation', async () => {
+    await assert.rejects(
+      () =>
+        fetchExplicitSurface3D(SURFACE3D_PAYLOAD, undefined, {
+          isDev: true,
+          maxRetries: 0,
+          fetchFn: async () =>
+            new Response(JSON.stringify({ detail: 'Unknown variable: z' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof GraphApiError &&
+        err.status === 400 &&
+        err.message.includes('Unknown variable: z'),
+    )
+
+    const controller = new AbortController()
+    controller.abort()
+
+    await assert.rejects(
+      () =>
+        fetchExplicitSurface3D(SURFACE3D_PAYLOAD, controller.signal, {
+          isDev: true,
+          fetchFn: async () =>
+            new Response(JSON.stringify(makeSurface3DResponse()), { status: 200 }),
+        }),
+      (err: unknown) => err instanceof Error && err.name === 'AbortError',
+    )
+  })
+
+  it('cancels an in-flight request when AbortController aborts without retrying', async () => {
+    const controller = new AbortController()
+    let receivedSignal: AbortSignal | null | undefined
+    let callCount = 0
+
+    const pending = fetchExplicitSurface3D(SURFACE3D_PAYLOAD, controller.signal, {
+      isDev: true,
+      maxRetries: 1,
+      fetchFn: (_input, init) => {
+        callCount += 1
+        receivedSignal = init?.signal
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () =>
+              reject(
+                new DOMException('The operation was aborted.', 'AbortError'),
+              ),
+            { once: true },
+          )
+        })
+      },
+    })
+
+    controller.abort()
+
+    await assert.rejects(
+      () => pending,
+      (err: unknown) => err instanceof Error && err.name === 'AbortError',
+    )
+    assert.equal(callCount, 1)
+    assert.equal(receivedSignal?.aborted, true)
   })
 })

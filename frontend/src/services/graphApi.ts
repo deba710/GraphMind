@@ -12,6 +12,11 @@ import type {
   PolarRequestPayload,
   PolarResponsePayload,
 } from './graphTypes'
+import {
+  type ExplicitSurface3DRequest,
+  type ExplicitSurface3DResponse,
+  isExplicitSurface3DResponse,
+} from './surface3dTypes.ts'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 55_000
 const DEFAULT_HEALTH_TIMEOUT_MS = 45_000
@@ -944,6 +949,20 @@ export async function fetchPolarGraph(
     signal,
     options,
     isPolarResponsePayload,
+  )
+}
+
+export async function fetchExplicitSurface3D(
+  payload: ExplicitSurface3DRequest,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<ExplicitSurface3DResponse> {
+  return postGraphApi<ExplicitSurface3DRequest, ExplicitSurface3DResponse>(
+    '/api/v1/3d/explicit',
+    payload,
+    signal,
+    options,
+    isExplicitSurface3DResponse,
   )
 }
 
