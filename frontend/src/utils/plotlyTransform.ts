@@ -9,6 +9,9 @@ import type {
   ParametricDiscontinuity,
   ParametricResponsePayload,
   PiecewiseResponsePayload,
+  PolarCoordinatePoint,
+  PolarDiscontinuity,
+  PolarResponsePayload,
 } from '../services/graphTypes'
 import type { DiscontinuityResult } from '../types/analysis'
 import type {
@@ -1353,5 +1356,269 @@ export function computeEmptyGridAxisState(params: {
     xTicks,
     xAxisZeroPercent,
     xAxisVisible,
+  }
+}
+
+export interface PolarPlotlySeries {
+  x: (number | null)[]
+  y: (number | null)[]
+  customdata: ([number, number] | [null, null])[]
+}
+
+const POLAR_BREAKING_KINDS = new Set<PolarDiscontinuity['kind']>([
+  'singularity',
+  'jump_discontinuity',
+  'excluded_boundary',
+  'uncertain',
+])
+
+function segmentCrossesPolarDiscontinuity(
+  previousTheta: number,
+  currentTheta: number,
+  discontinuity: PolarDiscontinuity,
+): boolean {
+  const segmentMin = Math.min(previousTheta, currentTheta)
+  const segmentMax = Math.max(previousTheta, currentTheta)
+
+  if (
+    Number.isFinite(discontinuity.theta) &&
+    discontinuity.theta >= segmentMin &&
+    discontinuity.theta <= segmentMax
+  ) {
+    return true
+  }
+
+  if (
+    Array.isArray(discontinuity.bracket) &&
+    discontinuity.bracket.length === 2
+  ) {
+    const [b0, b1] = discontinuity.bracket
+    if (Number.isFinite(b0) && Number.isFinite(b1)) {
+      const bMin = Math.min(b0, b1)
+      const bMax = Math.max(b0, b1)
+      if (bMin <= segmentMax && bMax >= segmentMin) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+export function buildPolarSeriesWithDiscontinuities(
+  coordinates: PolarCoordinatePoint[],
+  discontinuities: PolarDiscontinuity[],
+): PolarPlotlySeries {
+  const breakingDiscontinuities = discontinuities.filter((item) =>
+    POLAR_BREAKING_KINDS.has(item.kind),
+  )
+
+  const x: (number | null)[] = []
+  const y: (number | null)[] = []
+  const customdata: ([number, number] | [null, null])[] = []
+
+  let lastFiniteTheta: number | null = null
+
+  const pushGap = () => {
+    if (x.length > 0 && x[x.length - 1] !== null) {
+      x.push(null)
+      y.push(null)
+      customdata.push([null, null])
+    }
+  }
+
+  for (const point of coordinates) {
+    if (
+      point.r === null ||
+      point.r === undefined ||
+      point.x === null ||
+      point.x === undefined ||
+      point.y === null ||
+      point.y === undefined ||
+      !Number.isFinite(point.theta) ||
+      !Number.isFinite(point.r) ||
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y)
+    ) {
+      pushGap()
+      lastFiniteTheta = null
+      continue
+    }
+
+    if (
+      lastFiniteTheta !== null &&
+      breakingDiscontinuities.some((item) =>
+        segmentCrossesPolarDiscontinuity(lastFiniteTheta!, point.theta, item),
+      )
+    ) {
+      pushGap()
+    }
+
+    x.push(point.x)
+    y.push(point.y)
+    customdata.push([point.theta, point.r])
+    lastFiniteTheta = point.theta
+  }
+
+  if (x.length > 0 && x[x.length - 1] === null) {
+    x.pop()
+    y.pop()
+    customdata.pop()
+  }
+
+  return { x, y, customdata }
+}
+
+export function buildPolarPlotlyTraces(
+  data: PolarResponsePayload | null,
+  options?: {
+    color?: string
+    name?: string
+  },
+): Data[] {
+  if (!data || !Array.isArray(data.coordinates)) {
+    return []
+  }
+
+  const color = options?.color ?? '#087f83'
+  const label = options?.name ?? data.r_expression
+  const discontinuities = Array.isArray(data.theta_discontinuities)
+    ? data.theta_discontinuities
+    : []
+
+  const series = buildPolarSeriesWithDiscontinuities(
+    data.coordinates,
+    discontinuities,
+  )
+
+  const traces: Data[] = []
+
+  if (series.x.length > 0) {
+    traces.push({
+      type: 'scatter',
+      mode: 'lines',
+      name: label,
+      x: series.x,
+      y: series.y,
+      customdata: series.customdata,
+      connectgaps: false,
+      line: {
+        color,
+        width: 2.2,
+      },
+      hovertemplate: `${label}<br>θ: %{customdata[0]:.4g}<br>r: %{customdata[1]:.4g}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+    })
+  }
+
+  const holeX: number[] = []
+  const holeY: number[] = []
+  const holeCustomdata: [number, number][] = []
+  const seenMarkers = new Set<string>()
+
+  for (const item of discontinuities) {
+    if (
+      item.kind !== 'removable' ||
+      !Number.isFinite(item.theta) ||
+      item.limit_value === undefined ||
+      !Number.isFinite(item.limit_value)
+    ) {
+      continue
+    }
+
+    const hx = item.limit_value * Math.cos(item.theta)
+    const hy = item.limit_value * Math.sin(item.theta)
+    if (!Number.isFinite(hx) || !Number.isFinite(hy)) {
+      continue
+    }
+
+    const key = `${hx.toFixed(6)}:${hy.toFixed(6)}`
+    if (seenMarkers.has(key)) {
+      continue
+    }
+    seenMarkers.add(key)
+
+    holeX.push(hx)
+    holeY.push(hy)
+    holeCustomdata.push([item.theta, item.limit_value])
+  }
+
+  if (holeX.length > 0) {
+    traces.push({
+      type: 'scatter',
+      mode: 'markers',
+      name: `${label} (removable)`,
+      showlegend: false,
+      x: holeX,
+      y: holeY,
+      customdata: holeCustomdata,
+      marker: {
+        symbol: 'circle-open',
+        size: 8,
+        color: '#ffffff',
+        line: {
+          color,
+          width: 2,
+        },
+      },
+      hovertemplate: `${label}<br>Removable hole<br>θ: %{customdata[0]:.4g}<br>r: %{customdata[1]:.4g}<br>x: %{x:.4g}<br>y: %{y:.4g}<extra></extra>`,
+    })
+  }
+
+  return traces
+}
+
+export function computePolarViewportRanges(
+  data: PolarResponsePayload | null,
+): ViewportRanges {
+  if (!data || !Array.isArray(data.coordinates) || data.coordinates.length === 0) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
+
+  const finiteX: number[] = []
+  const finiteY: number[] = []
+
+  for (const point of data.coordinates) {
+    if (
+      point.r !== null &&
+      point.r !== undefined &&
+      point.x !== null &&
+      point.x !== undefined &&
+      point.y !== null &&
+      point.y !== undefined &&
+      Number.isFinite(point.theta) &&
+      Number.isFinite(point.r) &&
+      Number.isFinite(point.x) &&
+      Number.isFinite(point.y)
+    ) {
+      finiteX.push(point.x)
+      finiteY.push(point.y)
+    }
+  }
+
+  if (finiteX.length === 0) {
+    return { xRange: [-10, 10], yRange: [-10, 10] }
+  }
+
+  const discontinuities = Array.isArray(data.theta_discontinuities)
+    ? data.theta_discontinuities
+    : []
+  const hasSingularity = discontinuities.some(
+    (d) => d.kind === 'singularity' || d.kind === 'uncertain',
+  )
+
+  const [xMin, xMax] = computeAxisRange(finiteX, hasSingularity)
+  const [yMin, yMax] = computeAxisRange(finiteY, hasSingularity)
+
+  const rawExtent = Math.max(
+    Math.abs(xMin),
+    Math.abs(xMax),
+    Math.abs(yMin),
+    Math.abs(yMax),
+  )
+  const extent = Number.isFinite(rawExtent) ? Math.max(rawExtent, 1) : 10
+
+  return {
+    xRange: [-extent, extent],
+    yRange: [-extent, extent],
   }
 }
