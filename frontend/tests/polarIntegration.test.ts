@@ -26,11 +26,22 @@ const GRAPH_WORKSPACE_SRC = fs.readFileSync(
   path.join(FRONTEND_DIR, 'src', 'components', 'graph', 'GraphWorkspace.tsx'),
   'utf8',
 )
+const ANALYSIS_PANEL_SRC = fs.readFileSync(
+  path.join(
+    FRONTEND_DIR,
+    'src',
+    'components',
+    'analysis',
+    'AnalysisPanel.tsx',
+  ),
+  'utf8',
+)
 
 describe('F9.4.3 Polar GraphWorkspace integration contracts', () => {
-  it('wires polar state from App through Workspace into GraphWorkspace', () => {
+  it('wires polar state from App through Workspace into GraphWorkspace and AnalysisPanel', () => {
     assert.match(APP_SRC, /polar=\{\{[\s\S]*workspace\.polar\.expression/)
     assert.match(WORKSPACE_SRC, /<GraphWorkspace[\s\S]*polar=\{polar\}/)
+    assert.match(WORKSPACE_SRC, /<AnalysisPanel[\s\S]*polar=\{polar\}/)
     assert.match(
       GRAPH_WORKSPACE_SRC,
       /const isPolar = graphMode === 'polar' && Boolean\(polar\)/,
@@ -39,6 +50,24 @@ describe('F9.4.3 Polar GraphWorkspace integration contracts', () => {
       GRAPH_WORKSPACE_SRC,
       /const polarData = isPolar \? polarPlotState\?\.data \?\? null : null/,
     )
+  })
+
+  it('integrates Polar formatters, staleness, error-retention, and hides Cartesian tabs in AnalysisPanel while preserving Parametric', () => {
+    assert.match(ANALYSIS_PANEL_SRC, /formatPolarSummary\(/)
+    assert.match(ANALYSIS_PANEL_SRC, /isPolarAnalysisStale\(/)
+    assert.match(
+      ANALYSIS_PANEL_SRC,
+      /polarPlotState\?\.status === 'success' &&[\s\S]*polarPlotState\.data &&[\s\S]*!isPolarStale/,
+    )
+    assert.match(
+      ANALYSIS_PANEL_SRC,
+      /polarPlotState\.data[\s\S]*Showing the last successful graph\./,
+    )
+    assert.match(ANALYSIS_PANEL_SRC, /title="Polar Domain"/)
+    assert.match(ANALYSIS_PANEL_SRC, /title="Theta Discontinuities"/)
+    // Parametric analysis remains preserved
+    assert.match(ANALYSIS_PANEL_SRC, /formatParametricDomains\(/)
+    assert.match(ANALYSIS_PANEL_SRC, /!isParametric && nonEmptyEquations\.length > 1/)
   })
 
   it('selects Polar trace and viewport utilities with equalAspectRatio and preserves Cartesian/Parametric paths', () => {

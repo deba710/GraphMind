@@ -7,6 +7,8 @@ import type {
   ParametricResponsePayload,
   ParametricSamplingMetadata,
   PiecewiseResponsePayload,
+  PolarDiscontinuity,
+  PolarResponsePayload,
 } from '../services/graphTypes'
 import type {
   DiscontinuityAnalysisMetadata,
@@ -970,5 +972,168 @@ export function formatInequalitySummary(
     statusLabel,
     statusDetail,
     stopReasons,
+  }
+}
+
+export interface FormattedPolarDiscontinuity {
+  thetaLabel: string
+  kind: PolarDiscontinuity['kind'] | string
+  kindLabel: string
+  source: string
+  limitLabel: string | null
+  bracketLabel: string | null
+}
+
+export interface FormattedPolarSummary {
+  rExpression: string
+  thetaIntervalLabel: string
+  domain: FormattedDomainSummary
+  discontinuityCount: number
+  discontinuities: FormattedPolarDiscontinuity[]
+  completeness: FormattedAnalysisCompleteness
+  sampling: FormattedParametricSampling
+  totalPoints: number
+  definedCount: number
+  undefinedCount: number
+  rRangeLabel: string
+  isComplete: boolean
+}
+
+export function formatPolarDiscontinuityKind(
+  kind: PolarDiscontinuity['kind'] | string,
+): string {
+  switch (kind) {
+    case 'singularity':
+      return 'Singularity'
+    case 'jump_discontinuity':
+      return 'Jump discontinuity'
+    case 'removable':
+      return 'Removable'
+    case 'excluded_boundary':
+      return 'Excluded boundary'
+    case 'uncertain':
+      return 'Uncertain'
+    default:
+      return 'Unknown discontinuity'
+  }
+}
+
+export function formatPolarDiscontinuity(
+  item: PolarDiscontinuity,
+): FormattedPolarDiscontinuity {
+  const thetaLabel = `θ = ${formatNumericValue(item.theta)}`
+  const kindLabel = formatPolarDiscontinuityKind(item.kind)
+  const source =
+    typeof item.source === 'string' && item.source.trim().length > 0
+      ? item.source.trim()
+      : 'unknown'
+  const limitLabel =
+    typeof item.limit_value === 'number' && Number.isFinite(item.limit_value)
+      ? `r → ${formatNumericValue(item.limit_value)}`
+      : null
+
+  let bracketLabel: string | null = null
+  if (
+    Array.isArray(item.bracket) &&
+    item.bracket.length === 2 &&
+    typeof item.bracket[0] === 'number' &&
+    typeof item.bracket[1] === 'number' &&
+    Number.isFinite(item.bracket[0]) &&
+    Number.isFinite(item.bracket[1]) &&
+    item.bracket[0] <= item.bracket[1]
+  ) {
+    bracketLabel = `[${formatNumericValue(item.bracket[0])}, ${formatNumericValue(item.bracket[1])}]`
+  }
+
+  return {
+    thetaLabel,
+    kind: item.kind,
+    kindLabel,
+    source,
+    limitLabel,
+    bracketLabel,
+  }
+}
+
+export function formatPolarSummary(
+  data: PolarResponsePayload | null | undefined,
+): FormattedPolarSummary {
+  const coords = Array.isArray(data?.coordinates) ? data.coordinates : []
+
+  let definedCount = 0
+  let undefinedCount = 0
+  let minR: number | null = null
+  let maxR: number | null = null
+
+  for (const point of coords) {
+    const hasFiniteR = typeof point.r === 'number' && Number.isFinite(point.r)
+    const hasFiniteX = typeof point.x === 'number' && Number.isFinite(point.x)
+    const hasFiniteY = typeof point.y === 'number' && Number.isFinite(point.y)
+
+    if (hasFiniteR && point.r !== null) {
+      if (minR === null || point.r < minR) minR = point.r
+      if (maxR === null || point.r > maxR) maxR = point.r
+    }
+
+    if (hasFiniteR && hasFiniteX && hasFiniteY) {
+      definedCount += 1
+    } else {
+      undefinedCount += 1
+    }
+  }
+
+  const thetaMin = data?.interval?.theta_min
+  const thetaMax = data?.interval?.theta_max
+  const hasValidInterval =
+    typeof thetaMin === 'number' &&
+    typeof thetaMax === 'number' &&
+    Number.isFinite(thetaMin) &&
+    Number.isFinite(thetaMax) &&
+    thetaMin < thetaMax
+
+  const domain = formatDomainResult(data?.domain)
+  const rawDiscontinuities = Array.isArray(data?.theta_discontinuities)
+    ? data.theta_discontinuities
+    : []
+  const discontinuities = rawDiscontinuities.map(formatPolarDiscontinuity)
+  const completeness = data?.theta_discontinuity_analysis
+    ? formatDiscontinuityAnalysisStatus(data.theta_discontinuity_analysis)
+    : {
+        label: 'Not reported',
+        reason: 'Discontinuity analysis metadata was not provided.',
+        isComplete: false,
+      }
+  const sampling = formatParametricSamplingMetadata(data?.sampling_metadata)
+
+  const totalPoints =
+    typeof data?.total_points === 'number' && Number.isFinite(data.total_points)
+      ? data.total_points
+      : coords.length
+
+  const isComplete = Boolean(
+    completeness.isComplete && sampling.isComplete && !domain.isUnresolved,
+  )
+
+  return {
+    rExpression:
+      typeof data?.r_expression === 'string' && data.r_expression.trim()
+        ? data.r_expression.trim()
+        : 'Unavailable',
+    thetaIntervalLabel: hasValidInterval
+      ? `[${formatNumericValue(thetaMin)}, ${formatNumericValue(thetaMax)}]`
+      : 'Unavailable',
+    domain,
+    discontinuityCount: discontinuities.length,
+    discontinuities,
+    completeness,
+    sampling,
+    totalPoints,
+    definedCount,
+    undefinedCount,
+    rRangeLabel:
+      minR !== null && maxR !== null
+        ? `${formatNumericValue(minR)} to ${formatNumericValue(maxR)}`
+        : 'No finite samples',
+    isComplete,
   }
 }

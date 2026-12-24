@@ -7,6 +7,7 @@ import type {
   ParametricResponsePayload,
   ParametricSamplingMetadata,
   PiecewiseResponsePayload,
+  PolarResponsePayload,
 } from '../src/services/graphTypes.ts'
 import type {
   DiscontinuityResult,
@@ -27,6 +28,9 @@ import {
   formatParametricDiscontinuityComponent,
   formatParametricDiscontinuityKind,
   formatPiecewiseSummary,
+  formatPolarDiscontinuity,
+  formatPolarDiscontinuityKind,
+  formatPolarSummary,
   formatParametricDomains,
   formatParametricSamplingMetadata,
   formatSerializedDomainSet,
@@ -696,5 +700,143 @@ describe('piecewise and inequality analysisFormat helpers', () => {
     assert.equal(missing.isComplete, false)
     assert.equal(missing.statusLabel, 'Not reported')
     assert.equal(missing.boundsLabel, 'Unavailable')
+  })
+})
+
+describe('polar analysisFormat helpers', () => {
+  it('formats all five polar discontinuity kinds, limit values, and brackets', () => {
+    assert.equal(formatPolarDiscontinuityKind('singularity'), 'Singularity')
+    assert.equal(
+      formatPolarDiscontinuityKind('jump_discontinuity'),
+      'Jump discontinuity',
+    )
+    assert.equal(formatPolarDiscontinuityKind('removable'), 'Removable')
+    assert.equal(
+      formatPolarDiscontinuityKind('excluded_boundary'),
+      'Excluded boundary',
+    )
+    assert.equal(formatPolarDiscontinuityKind('uncertain'), 'Uncertain')
+    assert.equal(
+      formatPolarDiscontinuityKind('other'),
+      'Unknown discontinuity',
+    )
+
+    const removable = formatPolarDiscontinuity({
+      theta: 0,
+      kind: 'removable',
+      source: 'limit',
+      limit_value: 1,
+    })
+    assert.equal(removable.thetaLabel, 'θ = 0')
+    assert.equal(removable.kindLabel, 'Removable')
+    assert.equal(removable.limitLabel, 'r → 1')
+    assert.equal(removable.bracketLabel, null)
+
+    const uncertain = formatPolarDiscontinuity({
+      theta: 1.57,
+      kind: 'uncertain',
+      source: 'numerical',
+      bracket: [1.56, 1.58],
+    })
+    assert.equal(uncertain.bracketLabel, '[1.56, 1.58]')
+  })
+
+  it('formats complete, incomplete/truncated, budget-exhausted, and missing-metadata polar responses', () => {
+    const complete: PolarResponsePayload = {
+      success: true,
+      r_expression: 'r = 1/cos(theta)',
+      adaptive: true,
+      total_points: 3,
+      coordinates: [
+        { theta: 0, r: 1, x: 1, y: 0 },
+        { theta: Math.PI / 2, r: null, x: null, y: null },
+        { theta: Math.PI, r: -1, x: -1, y: 0 },
+      ],
+      interval: { theta_min: 0, theta_max: Math.PI },
+      domain: {
+        status: 'success',
+        equation: '1/cos(theta)',
+        domain: {
+          type: 'interval',
+          start: 0,
+          end: 3.14159,
+          left_included: true,
+          right_included: true,
+        },
+        boundaries: [],
+      },
+      theta_discontinuities: [
+        { theta: Math.PI / 2, kind: 'singularity', source: 'symbolic' },
+      ],
+      theta_discontinuity_analysis: {
+        status: 'complete',
+        is_complete: true,
+        truncated: false,
+        failed: false,
+        max_candidates: 200,
+      },
+      sampling_metadata: {
+        sampling_method: 'adaptive',
+        evaluations_used: 120,
+        max_evaluations: 150000,
+        max_depth_reached: 4,
+        max_depth: 10,
+        coordinate_count: 3,
+        max_coordinates: 50000,
+        is_complete: true,
+        budget_exhausted: false,
+        evaluation_budget_exhausted: false,
+        coordinate_budget_exhausted: false,
+        depth_limit_reached: false,
+        stop_reasons: [],
+      },
+    }
+
+    const ok = formatPolarSummary(complete)
+    assert.equal(ok.isComplete, true)
+    assert.equal(ok.rExpression, 'r = 1/cos(theta)')
+    assert.equal(ok.discontinuityCount, 1)
+    assert.equal(ok.definedCount, 2)
+    assert.equal(ok.undefinedCount, 1)
+    assert.equal(ok.rRangeLabel, '-1 to 1')
+    assert.equal(ok.sampling.methodLabel, 'Adaptive')
+    assert.equal(ok.sampling.budgetExhausted, false)
+
+    const truncatedAndBudget: PolarResponsePayload = {
+      ...complete,
+      coordinates: [{ theta: 0, r: null, x: null, y: null }],
+      total_points: 1,
+      theta_discontinuity_analysis: {
+        status: 'truncated',
+        is_complete: false,
+        truncated: true,
+        failed: false,
+        max_candidates: 200,
+        reason: 'Candidate limit reached',
+      },
+      sampling_metadata: {
+        ...complete.sampling_metadata,
+        is_complete: false,
+        budget_exhausted: true,
+        evaluation_budget_exhausted: true,
+        stop_reasons: ['evaluation_budget_exhausted'],
+      },
+    }
+
+    const partial = formatPolarSummary(truncatedAndBudget)
+    assert.equal(partial.isComplete, false)
+    assert.equal(partial.completeness.isComplete, false)
+    assert.equal(partial.completeness.label, 'Truncated (max 200 candidates)')
+    assert.equal(partial.completeness.reason, 'Candidate limit reached')
+    assert.equal(partial.sampling.budgetExhausted, true)
+    assert.deepEqual(partial.sampling.stopReasons, ['Evaluation budget exhausted'])
+    assert.equal(partial.rRangeLabel, 'No finite samples')
+
+    const missing = formatPolarSummary(null)
+    assert.equal(missing.isComplete, false)
+    assert.equal(missing.rExpression, 'Unavailable')
+    assert.equal(missing.thetaIntervalLabel, 'Unavailable')
+    assert.equal(missing.completeness.isComplete, false)
+    assert.equal(missing.sampling.isComplete, false)
   })
 })

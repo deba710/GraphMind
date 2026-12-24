@@ -169,6 +169,7 @@ export function Workspace({
           implicit={implicit}
           piecewise={piecewise}
           inequality={inequality}
+          polar={polar}
           interval={displayInterval}
           sampling={sampling}
           isXIntervalValid={intervalValidation.isValid}
