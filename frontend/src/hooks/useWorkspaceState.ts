@@ -33,6 +33,7 @@ import { useInequalityPlot } from './useInequalityPlot'
 import { useIntervalState } from './useIntervalState'
 import { useParametricPlot } from './useParametricPlot'
 import { usePiecewisePlot } from './usePiecewisePlot'
+import { usePolarPlot } from './usePolarPlot'
 
 function getConnectionPhaseLabel(phase: BackendConnectionPhase): string | null {
   switch (phase) {
@@ -70,6 +71,19 @@ export function useWorkspaceState() {
   const yValidation = useMemo(
     () => validateExpressionSyntax(yExpression, { variable: 't' }),
     [yExpression],
+  )
+
+  const [polarExpression, setPolarExpression] = useState('')
+  const thetaIntervalState = useIntervalState({
+    defaultMin: '0',
+    defaultMax: String(2 * Math.PI),
+    minLabel: 'theta min',
+    maxLabel: 'theta max',
+  })
+
+  const polarValidation = useMemo(
+    () => validateExpressionSyntax(polarExpression, { variable: 'theta' }),
+    [polarExpression],
   )
 
   const [implicitExpression, setImplicitExpression] = useState('')
@@ -234,6 +248,15 @@ export function useWorkspaceState() {
     isActive: graphMode === 'inequality',
   })
 
+  const polarPlot = usePolarPlot({
+    rExpression: polarExpression,
+    isExpressionValid: polarValidation.status === 'valid',
+    interval: thetaIntervalState.displayInterval,
+    isIntervalValid: thetaIntervalState.validation.isValid,
+    sampling,
+    isActive: graphMode === 'polar',
+  })
+
   const updateExpression = (id: string, expression: string) => {
     equationState.updateExpression(id, expression)
     setValidationNotice(null)
@@ -266,6 +289,21 @@ export function useWorkspaceState() {
 
   const updateTMax = (value: string) => {
     tIntervalState.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const updatePolarExpression = (value: string) => {
+    setPolarExpression(value)
+    setValidationNotice(null)
+  }
+
+  const updateThetaMin = (value: string) => {
+    thetaIntervalState.updateXMinInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateThetaMax = (value: string) => {
+    thetaIntervalState.updateXMaxInput(value)
     setValidationNotice(null)
   }
 
@@ -425,6 +463,10 @@ export function useWorkspaceState() {
     setInequalityResolution(DEFAULT_INEQUALITY_RESOLUTION)
     inequalityPlot.resetPlot()
 
+    setPolarExpression('')
+    thetaIntervalState.resetInterval()
+    polarPlot.resetPlot()
+
     setSampling({ points: 500, adaptive: false })
     setValidationNotice(null)
   }
@@ -488,6 +530,24 @@ export function useWorkspaceState() {
       return
     }
 
+    if (graphMode === 'polar') {
+      if (!thetaIntervalState.validation.isValid) {
+        setValidationNotice('Fix the theta interval bounds before graphing')
+        return
+      }
+      if (polarValidation.status === 'empty') {
+        setValidationNotice('Enter a polar equation first')
+        return
+      }
+      if (polarValidation.status === 'invalid') {
+        setValidationNotice('Fix polar expression syntax errors before graphing')
+        return
+      }
+      setValidationNotice(null)
+      polarPlot.plotNow()
+      return
+    }
+
     if (graphMode === 'parametric') {
       if (!tIntervalState.validation.isValid) {
         setValidationNotice('Fix the t interval bounds before graphing')
@@ -543,7 +603,9 @@ export function useWorkspaceState() {
           ? implicitPlot.plotState.status === 'loading'
           : graphMode === 'parametric'
             ? parametricPlot.plotState.status === 'loading'
-            : isCartesianPlotting
+            : graphMode === 'polar'
+              ? polarPlot.plotState.status === 'loading'
+              : isCartesianPlotting
 
   const plotSummary = useMemo(() => {
     let plottedVisibleCount = 0
@@ -584,7 +646,9 @@ export function useWorkspaceState() {
           ? implicitPlot.connectionPhase
           : graphMode === 'parametric'
             ? parametricPlot.connectionPhase
-            : graphPlot.connectionPhase
+            : graphMode === 'polar'
+              ? polarPlot.connectionPhase
+              : graphPlot.connectionPhase
 
   const activeHasRetryableError =
     graphMode === 'piecewise'
@@ -607,7 +671,12 @@ export function useWorkspaceState() {
                 parametricPlot.plotState.status === 'error' &&
                   parametricPlot.plotState.retryable,
               )
-            : plotSummary.hasRetryableError
+            : graphMode === 'polar'
+              ? Boolean(
+                  polarPlot.plotState.status === 'error' &&
+                    polarPlot.plotState.retryable,
+                )
+              : plotSummary.hasRetryableError
 
   const statusMessage = useMemo(() => {
     if (validationNotice) return validationNotice
@@ -668,6 +737,23 @@ export function useWorkspaceState() {
       }
       return 'Ready'
     }
+    if (graphMode === 'polar') {
+      const poState = polarPlot.plotState
+      if (poState.status === 'error' && poState.error) {
+        if (polarPlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            poState.error ??
+            'Polar graph request failed'
+          )
+        }
+        return poState.error
+      }
+      if (poState.status === 'success' && poState.data) {
+        return 'Plotted polar curve'
+      }
+      return 'Ready'
+    }
     if (graphMode === 'parametric') {
       const pState = parametricPlot.plotState
       if (pState.status === 'error' && pState.error) {
@@ -715,6 +801,8 @@ export function useWorkspaceState() {
     implicitPlot.connectionPhase,
     parametricPlot.plotState,
     parametricPlot.connectionPhase,
+    polarPlot.plotState,
+    polarPlot.connectionPhase,
     graphPlot.connectionPhase,
     plotSummary,
   ])
@@ -730,6 +818,10 @@ export function useWorkspaceState() {
     }
     if (graphMode === 'implicit') {
       implicitPlot.plotNow()
+      return
+    }
+    if (graphMode === 'polar') {
+      polarPlot.plotNow()
       return
     }
     if (graphMode === 'parametric') {
@@ -812,6 +904,19 @@ export function useWorkspaceState() {
       updateYMin,
       updateYMax,
       updateResolution: updateInequalityResolution,
+    },
+    polar: {
+      expression: polarExpression,
+      validation: polarValidation,
+      thetaMinInput: thetaIntervalState.xMinInput,
+      thetaMaxInput: thetaIntervalState.xMaxInput,
+      thetaValidation: thetaIntervalState.validation,
+      displayThetaInterval: thetaIntervalState.displayInterval,
+      plotState: polarPlot.plotState,
+      connectionPhase: polarPlot.connectionPhase,
+      updateExpression: updatePolarExpression,
+      updateThetaMin,
+      updateThetaMax,
     },
     sampling,
     viewOptions,
