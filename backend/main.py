@@ -2,8 +2,11 @@ import logging
 import math
 import os
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from engine.equation_engine import equation_engine
@@ -12,6 +15,7 @@ from engine.inequality_engine import inequality_engine
 from engine.parametric_engine import parametric_engine
 from engine.piecewise_engine import MAX_PIECES, piecewise_engine
 from engine.polar_engine import polar_engine
+from engine.surface3d_engine import surface3d_engine
 
 logger = logging.getLogger("graphmind.api")
 
@@ -233,12 +237,94 @@ class InequalityGraphRequest(BaseModel):
         return self
 
 
+class ExplicitSurface3DRequest(BaseModel):
+    expression: str = Field(..., min_length=1, max_length=MAX_EQUATION_LENGTH)
+    x_min: float = -5.0
+    x_max: float = 5.0
+    y_min: float = -5.0
+    y_max: float = 5.0
+    nx: int = Field(
+        default=surface3d_engine.DEFAULT_NX,
+        ge=2,
+        le=surface3d_engine.MAX_POINTS,
+    )
+    ny: int = Field(
+        default=surface3d_engine.DEFAULT_NY,
+        ge=2,
+        le=surface3d_engine.MAX_POINTS,
+    )
+
+    @field_validator("expression")
+    @classmethod
+    def validate_surface3d_expression_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expression cannot be empty")
+        return value
+
+    @field_validator("x_min", "x_max", "y_min", "y_max", mode="before")
+    @classmethod
+    def validate_surface3d_strict_bounds(cls, value: object) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("Bounds must be finite numbers")
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError("Bounds must be finite")
+        return fval
+
+    @field_validator("nx", "ny", mode="before")
+    @classmethod
+    def validate_surface3d_strict_dimensions(cls, value: object) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("Grid dimensions nx and ny must be integers")
+        return value
+
+    @model_validator(mode="after")
+    def validate_surface3d_bounds_and_grid_cap(self) -> "ExplicitSurface3DRequest":
+        if self.x_min >= self.x_max:
+            raise ValueError("x_min must be smaller than x_max")
+        if self.y_min >= self.y_max:
+            raise ValueError("y_min must be smaller than y_max")
+        if self.nx * self.ny > surface3d_engine.MAX_POINTS:
+            raise ValueError(
+                f"Grid size nx * ny ({self.nx * self.ny}) exceeds maximum of {surface3d_engine.MAX_POINTS} points"
+            )
+        return self
+
+
+def _sanitize_validation_errors(value: object) -> object:
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_validation_errors(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _sanitize_validation_errors(v) for k, v in value.items()}
+    return value
+
+
 def create_app() -> FastAPI:
     application = FastAPI(
         title="GraphMind API",
         description="Mathematical Graphing and Equation Discovery Engine",
         version="0.3.0",
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request,
+        exc: RequestValidationError,
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": jsonable_encoder(
+                    _sanitize_validation_errors(exc.errors())
+                )
+            },
+        )
 
     allowed_origins = parse_cors_origins(os.getenv("CORS_ORIGINS"))
     origin_regex_raw = os.getenv("CORS_ORIGIN_REGEX")
@@ -502,6 +588,35 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=500,
                 detail="Internal server error while processing inequality request",
+            ) from error
+
+    @application.post("/api/v1/3d/explicit")
+    def generate_explicit_surface_3d(request: ExplicitSurface3DRequest):
+        try:
+            return surface3d_engine.generate(
+                expression=request.expression,
+                x_min=request.x_min,
+                x_max=request.x_max,
+                y_min=request.y_min,
+                y_max=request.y_max,
+                nx=request.nx,
+                ny=request.ny,
+            )
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error),
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logger.exception(
+                "Unhandled error while processing explicit 3D surface request"
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Internal server error while processing explicit 3D surface request",
             ) from error
 
     return application

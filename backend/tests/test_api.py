@@ -1372,3 +1372,255 @@ def test_inequality_endpoint_validation_budget_and_sanitized_500(monkeypatch):
     assert err_resp.status_code == 500
     assert err_resp.json() == {"detail": "Internal server error while processing inequality request"}
     assert "Sensitive inequality failure" not in err_resp.text
+
+
+def test_explicit_3d_surface_defaults_and_contract():
+    response = client.post(
+        "/api/v1/3d/explicit",
+        json={"expression": "z = x^2 + y^2"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["schema_version"] == "1.0"
+    assert data["success"] is True
+    assert data["coordinate_system"] == "z_up_right_handed"
+    assert data["expression"] == "z = x^2 + y^2"
+    assert data["normalized_expression"] == "x**2 + y**2"
+    assert data["nx"] == 61
+    assert data["ny"] == 61
+    assert data["bounds"] == {
+        "x_min": -5.0,
+        "x_max": 5.0,
+        "y_min": -5.0,
+        "y_max": 5.0,
+        "z_min": 0.0,
+        "z_max": 50.0,
+    }
+    assert len(data["x_values"]) == 61
+    assert len(data["y_values"]) == 61
+    assert len(data["z_grid"]) == 61
+    assert all(len(row) == 61 for row in data["z_grid"])
+    assert data["z_grid"][30][30] == 0.0
+    assert data["metadata"] == {
+        "method": "uniform_grid",
+        "evaluations_used": 3721,
+        "max_evaluations": 100_000,
+        "finite_points": 3721,
+        "null_points": 0,
+        "is_complete": True,
+        "budget_exhausted": False,
+        "stop_reasons": [],
+    }
+
+
+def test_explicit_3d_surface_asymmetric_prefixes_and_singularities():
+    asym = client.post(
+        "/api/v1/3d/explicit",
+        json={
+            "expression": "F(x, y) = 2x + 10y",
+            "x_min": 0.0,
+            "x_max": 2.0,
+            "y_min": 1.0,
+            "y_max": 4.0,
+            "nx": 3,
+            "ny": 4,
+        },
+    )
+    assert asym.status_code == 200
+    a_data = asym.json()
+    assert a_data["normalized_expression"] == "2*x + 10*y"
+    assert a_data["nx"] == 3
+    assert a_data["ny"] == 4
+    assert len(a_data["z_grid"]) == 4
+    assert len(a_data["z_grid"][0]) == 3
+    # row_y=2 (y=3.0), col_x=1 (x=1.0) => 2*1 + 10*3 = 32.0
+    assert a_data["z_grid"][2][1] == 32.0
+
+    bare_pole = client.post(
+        "/api/v1/3d/explicit",
+        json={
+            "expression": "1 / (x^2 + y^2)",
+            "x_min": -1.0,
+            "x_max": 1.0,
+            "y_min": -1.0,
+            "y_max": 1.0,
+            "nx": 3,
+            "ny": 3,
+        },
+    )
+    assert bare_pole.status_code == 200
+    p_data = bare_pole.json()
+    assert p_data["z_grid"][1][1] is None
+    assert p_data["metadata"]["finite_points"] == 8
+    assert p_data["metadata"]["null_points"] == 1
+    assert p_data["metadata"]["is_complete"] is True
+
+    all_null = client.post(
+        "/api/v1/3d/explicit",
+        json={
+            "expression": "sqrt(-x^2 - y^2 - 1)",
+            "x_min": -1.0,
+            "x_max": 1.0,
+            "y_min": -1.0,
+            "y_max": 1.0,
+            "nx": 3,
+            "ny": 3,
+        },
+    )
+    assert all_null.status_code == 200
+    n_data = all_null.json()
+    assert n_data["bounds"]["z_min"] is None
+    assert n_data["bounds"]["z_max"] is None
+    assert n_data["metadata"]["finite_points"] == 0
+    assert n_data["metadata"]["null_points"] == 9
+    assert n_data["metadata"]["is_complete"] is True
+
+
+def test_explicit_3d_surface_float32_masking():
+    resp = client.post(
+        "/api/v1/3d/explicit",
+        json={
+            "expression": "exp(-95 * x)",
+            "x_min": -1.0,
+            "x_max": 1.0,
+            "y_min": -1.0,
+            "y_max": 1.0,
+            "nx": 3,
+            "ny": 2,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["z_grid"][0] == [None, 1.0, None]
+    assert data["bounds"]["z_min"] == 1.0
+    assert data["bounds"]["z_max"] == 1.0
+    assert data["metadata"]["finite_points"] == 2
+    assert data["metadata"]["null_points"] == 4
+    assert data["metadata"]["is_complete"] is False
+    assert data["metadata"]["budget_exhausted"] is False
+    assert data["metadata"]["stop_reasons"] == ["float32_out_of_range_masked_to_null"]
+
+
+def test_explicit_3d_surface_validation_errors_and_sanitized_500(monkeypatch):
+    from engine.surface3d_engine import surface3d_engine
+
+    # 400: invalid math expressions, z on RHS, malformed prefixes, Float32 collapse
+    for bad_expr in (
+        "unknown_fn(x, y)",
+        "z = x + z",
+        "f(x, z) = x + y",
+        "f(y, x) = x + y",
+        "f(x, y, z) = x + y",
+        "g(x, y) = x + y",
+        "z =",
+    ):
+        resp = client.post("/api/v1/3d/explicit", json={"expression": bad_expr})
+        assert resp.status_code == 400
+
+    collapse_resp = client.post(
+        "/api/v1/3d/explicit",
+        json={
+            "expression": "x + y",
+            "x_min": 1.0,
+            "x_max": 1.0 + 1e-10,
+            "y_min": -1.0,
+            "y_max": 1.0,
+            "nx": 3,
+            "ny": 3,
+        },
+    )
+    assert collapse_resp.status_code == 400
+
+    # 422: blank/overlong expression, invalid bounds/types, invalid dimensions, grid cap
+    for invalid_payload in (
+        {"expression": "   "},
+        {"expression": "x + " + "1" * 500},
+        {"expression": "x + y", "x_min": 5.0, "x_max": 5.0},
+        {"expression": "x + y", "y_min": 3.0, "y_max": 1.0},
+        {"expression": "x + y", "x_min": True, "x_max": 5.0},
+        {"expression": "x + y", "y_min": "-5", "y_max": 5.0},
+        {"expression": "x + y", "nx": True, "ny": 5},
+        {"expression": "x + y", "nx": 5, "ny": False},
+        {"expression": "x + y", "nx": "5", "ny": 5},
+        {"expression": "x + y", "nx": 2.5, "ny": 5},
+        {"expression": "x + y", "nx": 5.0, "ny": 5},
+        {"expression": "x + y", "nx": 1, "ny": 5},
+        {"expression": "x + y", "nx": 5, "ny": 1},
+        {"expression": "x + y", "nx": 500, "ny": 500},
+    ):
+        resp = client.post("/api/v1/3d/explicit", json=invalid_payload)
+        assert resp.status_code == 422
+
+    import pytest
+    from pydantic import ValidationError
+    from main import ExplicitSurface3DRequest
+
+    for non_finite in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValidationError):
+            ExplicitSurface3DRequest(expression="x + y", x_min=non_finite)
+        with pytest.raises(ValidationError):
+            ExplicitSurface3DRequest(expression="x + y", y_max=non_finite)
+
+    # 500: sanitized internal error
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("Sensitive 3D engine secret")
+
+    monkeypatch.setattr(surface3d_engine, "generate", boom)
+    err_resp = client.post(
+        "/api/v1/3d/explicit",
+        json={"expression": "x^2 + y^2"},
+    )
+    assert err_resp.status_code == 500
+    assert err_resp.json() == {
+        "detail": "Internal server error while processing explicit 3D surface request"
+    }
+    assert "Sensitive 3D engine secret" not in err_resp.text
+
+
+def test_non_standard_json_nan_and_infinity_return_422():
+    import json
+
+    def reject_non_standard_constant(token: str):
+        raise ValueError(f"Non-standard JSON constant emitted: {token}")
+
+    for field in ("x_min", "x_max", "y_min", "y_max"):
+        for token in ("NaN", "Infinity", "-Infinity"):
+            raw_body = f'{{"expression": "x + y", "{field}": {token}}}'
+            resp = client.post(
+                "/api/v1/3d/explicit",
+                content=raw_body,
+                headers={"Content-Type": "application/json"},
+            )
+            assert resp.status_code == 422
+            parsed = json.loads(
+                resp.text,
+                parse_constant=reject_non_standard_constant,
+            )
+            assert isinstance(parsed["detail"], list)
+            assert len(parsed["detail"]) >= 1
+
+    # Existing 2D endpoint also returns clean 422 for non-standard JSON literals
+    for token in ("NaN", "Infinity", "-Infinity"):
+        resp_2d = client.post(
+            "/api/v1/graph",
+            content=f'{{"equation": "x^2", "x_min": {token}}}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp_2d.status_code == 422
+        parsed_2d = json.loads(
+            resp_2d.text,
+            parse_constant=reject_non_standard_constant,
+        )
+        assert isinstance(parsed_2d["detail"], list)
+
+    # Ordinary 422 validation preserves standard detail structure
+    ordinary_422 = client.post(
+        "/api/v1/3d/explicit",
+        json={"expression": "x + y", "x_min": 5.0, "x_max": -5.0},
+    )
+    assert ordinary_422.status_code == 422
+    ordinary_data = ordinary_422.json()
+    assert isinstance(ordinary_data["detail"], list)
+    assert len(ordinary_data["detail"]) >= 1
+    assert "msg" in ordinary_data["detail"][0]
