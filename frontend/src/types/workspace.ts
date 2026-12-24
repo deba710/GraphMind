@@ -71,6 +71,19 @@ export interface PolarPlotState {
   plottedSampling: SamplingConfig | null
 }
 
+export interface PolarInputProps {
+  expression: string
+  validation: ExpressionValidationResult
+  thetaMinInput: string
+  thetaMaxInput: string
+  thetaValidation: IntervalValidationResult
+  displayThetaInterval: GraphInterval
+  plotState: PolarPlotState
+  onChangeExpression: (value: string) => void
+  onUpdateThetaMin: (value: string) => void
+  onUpdateThetaMax: (value: string) => void
+}
+
 export interface ImplicitBounds {
   xMin: number
   xMax: number

@@ -1315,19 +1315,22 @@ export function computeEmptyGridAxisState(params: {
   const { graphMode, interval, isIntervalValid, inequalityBounds, showAxes } =
     params
   const isParametric = graphMode === 'parametric'
+  const isPolar = graphMode === 'polar'
   const isInequality = graphMode === 'inequality'
 
-  const xInterval: GraphInterval = isParametric
-    ? { xMin: -10, xMax: 10 }
-    : isInequality && inequalityBounds
-      ? { xMin: inequalityBounds.xMin, xMax: inequalityBounds.xMax }
-      : interval
+  const xInterval: GraphInterval =
+    isParametric || isPolar
+      ? { xMin: -10, xMax: 10 }
+      : isInequality && inequalityBounds
+        ? { xMin: inequalityBounds.xMin, xMax: inequalityBounds.xMax }
+        : interval
 
-  const hasValidXBounds = isParametric
-    ? true
-    : isInequality
-      ? areFiniteOrderedBounds(xInterval.xMin, xInterval.xMax)
-      : isIntervalValid
+  const hasValidXBounds =
+    isParametric || isPolar
+      ? true
+      : isInequality
+        ? areFiniteOrderedBounds(xInterval.xMin, xInterval.xMax)
+        : isIntervalValid
 
   if (!hasValidXBounds) {
     return {
