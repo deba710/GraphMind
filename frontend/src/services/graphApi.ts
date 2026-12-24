@@ -9,6 +9,8 @@ import type {
   ParametricResponsePayload,
   PiecewiseRequestPayload,
   PiecewiseResponsePayload,
+  PolarRequestPayload,
+  PolarResponsePayload,
 } from './graphTypes'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 55_000
@@ -280,6 +282,172 @@ function isStringArray(value: unknown): boolean {
     Array.isArray(value) &&
     value.every((item) => typeof item === 'string')
   )
+}
+
+const POLAR_DISCONTINUITY_KINDS = new Set([
+  'singularity',
+  'jump_discontinuity',
+  'removable',
+  'excluded_boundary',
+  'uncertain',
+])
+
+function isPolarCoordinatePoint(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.theta) &&
+    (value.r === null || isFiniteNumber(value.r)) &&
+    (value.x === null || isFiniteNumber(value.x)) &&
+    (value.y === null || isFiniteNumber(value.y))
+  )
+}
+
+function isDomainBoundary(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (typeof value.value === 'string' || isFiniteNumber(value.value)) &&
+    (value.included === null || typeof value.included === 'boolean') &&
+    (value.status === undefined || value.status === 'unresolved')
+  )
+}
+
+function isPolarDomainResult(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (typeof value.equation !== 'string') return false
+  if (!Array.isArray(value.boundaries) || !value.boundaries.every(isDomainBoundary)) {
+    return false
+  }
+  if (value.status === 'success') {
+    return isRecord(value.domain) && typeof value.domain.type === 'string'
+  }
+  if (value.status === 'unresolved') {
+    return value.domain === null && typeof value.reason === 'string'
+  }
+  return false
+}
+
+function isPolarDiscontinuity(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (!isFiniteNumber(value.theta)) return false
+  if (
+    typeof value.kind !== 'string' ||
+    !POLAR_DISCONTINUITY_KINDS.has(value.kind)
+  ) {
+    return false
+  }
+  if (typeof value.source !== 'string') return false
+  if (value.limit_value !== undefined && !isFiniteNumber(value.limit_value)) {
+    return false
+  }
+  if (
+    value.bracket !== undefined &&
+    (!Array.isArray(value.bracket) ||
+      value.bracket.length !== 2 ||
+      !isFiniteNumber(value.bracket[0]) ||
+      !isFiniteNumber(value.bracket[1]))
+  ) {
+    return false
+  }
+  return true
+}
+
+function isPolarDiscontinuityAnalysisMetadata(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (
+    value.status !== 'complete' &&
+    value.status !== 'truncated' &&
+    value.status !== 'failed'
+  ) {
+    return false
+  }
+  if (
+    typeof value.is_complete !== 'boolean' ||
+    typeof value.truncated !== 'boolean' ||
+    typeof value.failed !== 'boolean' ||
+    !isFiniteNumber(value.max_candidates)
+  ) {
+    return false
+  }
+  if (
+    value.reason !== undefined &&
+    value.reason !== null &&
+    typeof value.reason !== 'string'
+  ) {
+    return false
+  }
+  return true
+}
+
+function isPolarSamplingMetadata(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (
+    value.sampling_method !== 'adaptive' &&
+    value.sampling_method !== 'uniform'
+  ) {
+    return false
+  }
+  return (
+    isFiniteNumber(value.evaluations_used) &&
+    isFiniteNumber(value.max_evaluations) &&
+    isFiniteNumber(value.max_depth_reached) &&
+    isFiniteNumber(value.max_depth) &&
+    isFiniteNumber(value.coordinate_count) &&
+    isFiniteNumber(value.max_coordinates) &&
+    typeof value.is_complete === 'boolean' &&
+    typeof value.budget_exhausted === 'boolean' &&
+    typeof value.evaluation_budget_exhausted === 'boolean' &&
+    typeof value.coordinate_budget_exhausted === 'boolean' &&
+    typeof value.depth_limit_reached === 'boolean' &&
+    isStringArray(value.stop_reasons)
+  )
+}
+
+export function isPolarResponsePayload(
+  data: unknown,
+): data is PolarResponsePayload {
+  if (!isRecord(data)) return false
+  if (
+    typeof data.success !== 'boolean' ||
+    typeof data.r_expression !== 'string' ||
+    typeof data.adaptive !== 'boolean' ||
+    !isFiniteNumber(data.total_points) ||
+    data.total_points < 0
+  ) {
+    return false
+  }
+
+  if (
+    !isRecord(data.interval) ||
+    !isFiniteNumber(data.interval.theta_min) ||
+    !isFiniteNumber(data.interval.theta_max) ||
+    data.interval.theta_min >= data.interval.theta_max
+  ) {
+    return false
+  }
+
+  if (
+    !Array.isArray(data.coordinates) ||
+    !data.coordinates.every(isPolarCoordinatePoint)
+  ) {
+    return false
+  }
+
+  if (!isPolarDomainResult(data.domain)) return false
+
+  if (
+    !Array.isArray(data.theta_discontinuities) ||
+    !data.theta_discontinuities.every(isPolarDiscontinuity)
+  ) {
+    return false
+  }
+
+  if (!isPolarDiscontinuityAnalysisMetadata(data.theta_discontinuity_analysis)) {
+    return false
+  }
+
+  if (!isPolarSamplingMetadata(data.sampling_metadata)) return false
+
+  return true
 }
 
 function hasPiecewisePayload(data: unknown): boolean {
@@ -762,6 +930,20 @@ export async function fetchInequalityGraph(
     signal,
     options,
     hasInequalityPayload,
+  )
+}
+
+export async function fetchPolarGraph(
+  payload: PolarRequestPayload,
+  signal?: AbortSignal,
+  options?: GraphApiRequestOptions,
+): Promise<PolarResponsePayload> {
+  return postGraphApi<PolarRequestPayload, PolarResponsePayload>(
+    '/api/v1/polar',
+    payload,
+    signal,
+    options,
+    isPolarResponsePayload,
   )
 }
 

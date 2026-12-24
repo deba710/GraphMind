@@ -4,6 +4,7 @@ import type {
   InequalityResponsePayload,
   ParametricResponsePayload,
   PiecewiseResponsePayload,
+  PolarResponsePayload,
 } from '../services/graphTypes'
 
 export type GraphMode =
@@ -12,6 +13,7 @@ export type GraphMode =
   | 'implicit'
   | 'piecewise'
   | 'inequality'
+  | 'polar'
 
 export interface EquationItem {
   id: string
@@ -58,6 +60,28 @@ export interface ParametricPlotState {
   plottedXExpression: string | null
   plottedYExpression: string | null
   plottedSampling: SamplingConfig | null
+}
+
+export interface PolarPlotState {
+  status: EquationPlotStatus
+  data: PolarResponsePayload | null
+  error: string | null
+  retryable?: boolean
+  plottedExpression: string | null
+  plottedSampling: SamplingConfig | null
+}
+
+export interface PolarInputProps {
+  expression: string
+  validation: ExpressionValidationResult
+  thetaMinInput: string
+  thetaMaxInput: string
+  thetaValidation: IntervalValidationResult
+  displayThetaInterval: GraphInterval
+  plotState: PolarPlotState
+  onChangeExpression: (value: string) => void
+  onUpdateThetaMin: (value: string) => void
+  onUpdateThetaMax: (value: string) => void
 }
 
 export interface ImplicitBounds {

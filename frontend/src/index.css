@@ -346,6 +346,8 @@ input[type="checkbox"]:focus-visible {
 
 .parametric-editor .equation-error,
 .parametric-editor .equation-editor-footer,
+.polar-editor .equation-error,
+.polar-editor .equation-editor-footer,
 .piecewise-editor .equation-error,
 .piecewise-editor .equation-editor-footer,
 .inequality-editor .equation-error,

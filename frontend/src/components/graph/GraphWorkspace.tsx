@@ -16,6 +16,7 @@ import type {
   GraphInterval,
   GraphMode,
   GraphViewOptions,
+  PolarInputProps,
   SamplingConfig,
   ValidatedEquation,
 } from '../../types/workspace'
@@ -30,12 +31,14 @@ import {
   buildPlotlyConfig,
   buildPlotlyLayout,
   buildPlotlyTraces,
+  buildPolarPlotlyTraces,
   computeEmptyGridAxisState,
   computeImplicitViewportRanges,
   computeInequalityViewportRanges,
   computeInitialYRange,
   computeParametricViewportRanges,
   computePiecewiseViewportRanges,
+  computePolarViewportRanges,
 } from '../../utils/plotlyTransform'
 import { MathText } from '../common/MathText'
 import type {
@@ -59,6 +62,7 @@ interface GraphWorkspaceProps {
   implicit?: ImplicitInputProps
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
+  polar?: PolarInputProps
   connectionPhase: BackendConnectionPhase
   isPlotting: boolean
   hasRetryableError: boolean
@@ -109,6 +113,7 @@ export function GraphWorkspace({
   implicit,
   piecewise,
   inequality,
+  polar,
   connectionPhase,
   isPlotting,
   hasRetryableError,
@@ -126,6 +131,7 @@ export function GraphWorkspace({
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
+  const isPolar = graphMode === 'polar' && Boolean(polar)
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
   const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
@@ -160,8 +166,13 @@ export function GraphWorkspace({
   const piecewiseData = isPiecewise ? piecewisePlotState?.data ?? null : null
   const inequalityPlotState = inequality?.plotState
   const inequalityData = isInequality ? inequalityPlotState?.data ?? null : null
+  const polarPlotState = polar?.plotState
+  const polarData = isPolar ? polarPlotState?.data ?? null : null
 
   const traces = useMemo(() => {
+    if (isPolar) {
+      return polarData ? buildPolarPlotlyTraces(polarData) : []
+    }
     if (isPiecewise) {
       return piecewiseData ? buildPiecewisePlotlyTraces(piecewiseData) : []
     }
@@ -176,6 +187,8 @@ export function GraphWorkspace({
     }
     return buildPlotlyTraces(equations, plotStates)
   }, [
+    isPolar,
+    polarData,
     isPiecewise,
     piecewiseData,
     isInequality,
@@ -190,7 +203,7 @@ export function GraphWorkspace({
 
   const visibleResponses = useMemo(
     () =>
-      isParametric || isImplicit || isPiecewise || isInequality
+      isParametric || isImplicit || isPiecewise || isInequality || isPolar
         ? []
         : equations
             .filter((eq) => eq.visible)
@@ -201,6 +214,7 @@ export function GraphWorkspace({
       isImplicit,
       isPiecewise,
       isInequality,
+      isPolar,
       equations,
       plotStates,
     ],
@@ -212,6 +226,7 @@ export function GraphWorkspace({
       !isImplicit &&
       !isPiecewise &&
       !isInequality &&
+      !isPolar &&
       equations.some(
         (eq) => !eq.visible && plotStates[eq.id]?.status === 'success',
       ),
@@ -220,12 +235,18 @@ export function GraphWorkspace({
       isImplicit,
       isPiecewise,
       isInequality,
+      isPolar,
       equations,
       plotStates,
     ],
   )
 
   const plotErrors = useMemo(() => {
+    if (isPolar) {
+      const err =
+        polarPlotState?.status === 'error' ? polarPlotState.error : null
+      return err ? [{ id: 'polar', index: 1, error: err }] : []
+    }
     if (isPiecewise) {
       const err =
         piecewisePlotState?.status === 'error'
@@ -263,6 +284,8 @@ export function GraphWorkspace({
           Boolean(item.error),
       )
   }, [
+    isPolar,
+    polarPlotState,
     isPiecewise,
     piecewisePlotState,
     isInequality,
@@ -274,6 +297,11 @@ export function GraphWorkspace({
     equations,
     plotStates,
   ])
+
+  const polarRanges = useMemo(
+    () => (isPolar ? computePolarViewportRanges(polarData) : null),
+    [isPolar, polarData],
+  )
 
   const parametricRanges = useMemo(
     () =>
@@ -318,16 +346,20 @@ export function GraphWorkspace({
 
   const defaultXRange = useMemo<[number, number]>(
     () =>
-      isPiecewise && piecewiseRanges
-        ? piecewiseRanges.xRange
-        : isInequality && inequalityRanges
-          ? inequalityRanges.xRange
-          : isImplicit && implicitRanges
-            ? implicitRanges.xRange
-            : isParametric && parametricRanges
-              ? parametricRanges.xRange
-              : [interval.xMin, interval.xMax],
+      isPolar && polarRanges
+        ? polarRanges.xRange
+        : isPiecewise && piecewiseRanges
+          ? piecewiseRanges.xRange
+          : isInequality && inequalityRanges
+            ? inequalityRanges.xRange
+            : isImplicit && implicitRanges
+              ? implicitRanges.xRange
+              : isParametric && parametricRanges
+                ? parametricRanges.xRange
+                : [interval.xMin, interval.xMax],
     [
+      isPolar,
+      polarRanges,
       isPiecewise,
       piecewiseRanges,
       isInequality,
@@ -343,16 +375,20 @@ export function GraphWorkspace({
 
   const defaultYRange = useMemo<[number, number]>(
     () =>
-      isPiecewise && piecewiseRanges
-        ? piecewiseRanges.yRange
-        : isInequality && inequalityRanges
-          ? inequalityRanges.yRange
-          : isImplicit && implicitRanges
-            ? implicitRanges.yRange
-            : isParametric && parametricRanges
-              ? parametricRanges.yRange
-              : computeInitialYRange(visibleResponses),
+      isPolar && polarRanges
+        ? polarRanges.yRange
+        : isPiecewise && piecewiseRanges
+          ? piecewiseRanges.yRange
+          : isInequality && inequalityRanges
+            ? inequalityRanges.yRange
+            : isImplicit && implicitRanges
+              ? implicitRanges.yRange
+              : isParametric && parametricRanges
+                ? parametricRanges.yRange
+                : computeInitialYRange(visibleResponses),
     [
+      isPolar,
+      polarRanges,
       isPiecewise,
       piecewiseRanges,
       isInequality,
@@ -369,12 +405,13 @@ export function GraphWorkspace({
     () =>
       isPiecewise
         ? buildPiecewiseDiscontinuityShapes(piecewiseData)
-        : isImplicit || isInequality
+        : isImplicit || isInequality || isPolar
           ? []
           : isParametric
             ? []
             : buildDiscontinuityShapes(equations, plotStates),
     [
+      isPolar,
       isPiecewise,
       piecewiseData,
       isInequality,
@@ -386,15 +423,18 @@ export function GraphWorkspace({
   )
 
   const activeTInterval = parametric?.displayTInterval ?? interval
+  const activeThetaInterval = polar?.displayThetaInterval ?? interval
   const uiRevision = isParametric
     ? `parametric:${activeTInterval.xMin}:${activeTInterval.xMax}`
-    : isPiecewise
-      ? `piecewise:${interval.xMin}:${interval.xMax}`
-      : isInequality && inequalityRanges
-        ? `inequality:${inequalityRanges.xRange[0]}:${inequalityRanges.xRange[1]}:${inequalityRanges.yRange[0]}:${inequalityRanges.yRange[1]}`
-        : isImplicit && implicitRanges
-          ? `implicit:${implicitRanges.xRange[0]}:${implicitRanges.xRange[1]}:${implicitRanges.yRange[0]}:${implicitRanges.yRange[1]}`
-          : `cartesian:${interval.xMin}:${interval.xMax}`
+    : isPolar
+      ? `polar:${activeThetaInterval.xMin}:${activeThetaInterval.xMax}`
+      : isPiecewise
+        ? `piecewise:${interval.xMin}:${interval.xMax}`
+        : isInequality && inequalityRanges
+          ? `inequality:${inequalityRanges.xRange[0]}:${inequalityRanges.xRange[1]}:${inequalityRanges.yRange[0]}:${inequalityRanges.yRange[1]}`
+          : isImplicit && implicitRanges
+            ? `implicit:${implicitRanges.xRange[0]}:${implicitRanges.xRange[1]}:${implicitRanges.yRange[0]}:${implicitRanges.yRange[1]}`
+            : `cartesian:${interval.xMin}:${interval.xMax}`
 
   const plotlyLayout = useMemo(
     () =>
@@ -402,7 +442,7 @@ export function GraphWorkspace({
         theme,
         interval,
         xRange: isParametric ? defaultXRange : undefined,
-        ...(isImplicit || isPiecewise || isInequality
+        ...(isImplicit || isPiecewise || isInequality || isPolar
           ? { xRange: defaultXRange }
           : {}),
         yRange: defaultYRange,
@@ -413,6 +453,7 @@ export function GraphWorkspace({
         equalAspectRatio:
           isParametric ||
           isImplicit ||
+          isPolar ||
           (isInequality &&
             (inequalityData?.kind === 'implicit_2d' ||
               inequalityData?.kind === 'compound')),
@@ -422,6 +463,7 @@ export function GraphWorkspace({
       interval,
       isParametric,
       isImplicit,
+      isPolar,
       isPiecewise,
       isInequality,
       inequalityData?.kind,
@@ -454,8 +496,12 @@ export function GraphWorkspace({
           )
         : isParametric
           ? Boolean(parametric?.tValidation.isValid)
-          : isIntervalValid
-  const activeHasExpression = isPiecewise
+          : isPolar
+            ? Boolean(polar?.thetaValidation.isValid)
+            : isIntervalValid
+  const activeHasExpression = isPolar
+    ? Boolean(polar?.expression.trim())
+    : isPiecewise
     ? Boolean(
         piecewise?.branches.some(
           (b) => b.expression.trim() && b.condition.trim(),
@@ -503,8 +549,10 @@ export function GraphWorkspace({
       <div className="graph-toolbar">
         <div>
           <p className="eyebrow">
-            {isPiecewise
-              ? 'Piecewise workspace'
+            {isPolar
+              ? 'Polar workspace'
+              : isPiecewise
+                ? 'Piecewise workspace'
               : isInequality
                 ? 'Inequality workspace'
                 : isImplicit
@@ -742,9 +790,20 @@ export function GraphWorkspace({
             <span className="status-divider" />
           </>
         )}
+        {isPolar && (
+          <>
+            <span>
+              θ:{' '}
+              {activeIntervalValid
+                ? `${formatRangeValue(activeThetaInterval.xMin)} to ${formatRangeValue(activeThetaInterval.xMax)}`
+                : 'invalid'}
+            </span>
+            <span className="status-divider" />
+          </>
+        )}
         <span>
           x:{' '}
-          {isParametric
+          {isParametric || isPolar
             ? hasActivePlot
               ? `${formatRangeValue(activeXRange[0])} to ${formatRangeValue(activeXRange[1])}`
               : '−10 to 10 (auto)'

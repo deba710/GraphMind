@@ -33,7 +33,7 @@ class ValidationSyntaxError extends Error {
   }
 }
 
-export type ExpressionVariable = 'x' | 't'
+export type ExpressionVariable = 'x' | 't' | 'theta'
 
 function stripOptionalLeadingAssignment(
   raw: string,
@@ -41,16 +41,23 @@ function stripOptionalLeadingAssignment(
 ): string {
   const trimmed = raw.trim()
   const pattern =
-    variable === 't'
-      ? /^[xXyY](?:\(\s*t\s*\))?\s*=(.*)$/
-      : /^[yY]\s*=(.*)$/
+    variable === 'theta'
+      ? /^[rR](?:\(\s*theta\s*\))?\s*=(.*)$/
+      : variable === 't'
+        ? /^[xXyY](?:\(\s*t\s*\))?\s*=(.*)$/
+        : /^[yY]\s*=(.*)$/
   const match = pattern.exec(trimmed)
   if (!match) {
     return trimmed
   }
   const rhs = match[1].trim()
   if (!rhs) {
-    const prefixExample = variable === 't' ? 'x(t) =' : 'y ='
+    const prefixExample =
+      variable === 'theta'
+        ? 'r ='
+        : variable === 't'
+          ? 'x(t) ='
+          : 'y ='
     throw new ValidationSyntaxError(
       `Enter an expression after '${prefixExample}'.`,
     )
@@ -75,9 +82,11 @@ function tokenizeExpression(
 
     if (ch === '=') {
       const allowedPrefix =
-        variable === 't'
-          ? "'x(t) =', 'y(t) =', 'x =', or 'y ='"
-          : "'y ='"
+        variable === 'theta'
+          ? "'r(theta) =' or 'r ='"
+          : variable === 't'
+            ? "'x(t) =', 'y(t) =', 'x =', or 'y ='"
+            : "'y ='"
       throw new ValidationSyntaxError(
         `Unexpected '='. Only an optional leading ${allowedPrefix} is supported.`,
       )
@@ -243,7 +252,10 @@ function insertImplicitMultiplication(
       next.type === 'ident' &&
       next.value === variable
 
-    if (isNumberToVar || isOperandToLParen || isRParenToVar) {
+    const isAdjacent = current.position + current.value.length === next.position
+    const allowImplicitHere = variable !== 'theta' || isAdjacent
+
+    if (allowImplicitHere && (isNumberToVar || isOperandToLParen || isRParenToVar)) {
       expanded.push({
         type: 'op',
         value: '*',
@@ -448,15 +460,28 @@ class ExpressionParser {
 
 export function validateExpressionSyntax(
   rawExpression: string,
-  options?: { variable?: ExpressionVariable; allowAssignmentPrefix?: boolean },
+  options?: {
+    variable?: ExpressionVariable
+    allowAssignmentPrefix?: boolean
+    maxLength?: number
+  },
 ): ExpressionValidationResult {
   const variable: ExpressionVariable = options?.variable ?? 'x'
   const allowAssignmentPrefix = options?.allowAssignmentPrefix ?? true
+  const maxLength =
+    options?.maxLength ?? (variable === 'theta' ? 500 : undefined)
 
   if (!rawExpression.trim()) {
     return {
       status: 'empty',
       message: null,
+    }
+  }
+
+  if (maxLength !== undefined && rawExpression.length > maxLength) {
+    return {
+      status: 'invalid',
+      message: `Equation exceeds maximum length of ${maxLength} characters.`,
     }
   }
 

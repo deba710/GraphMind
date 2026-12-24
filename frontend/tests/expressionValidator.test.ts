@@ -166,5 +166,64 @@ describe('parametric expressionValidator (variable: t)', () => {
     assert.equal(validateExpressionSyntax('Y = x^2').status, 'valid')
     assert.equal(validateExpressionSyntax('t + 1').status, 'invalid')
     assert.equal(validateExpressionSyntax('x(t) = t').status, 'invalid')
+    assert.equal(validateExpressionSyntax('theta + 1').status, 'invalid')
+    assert.equal(
+      validateExpressionSyntax('theta + 1', { variable: 't' }).status,
+      'invalid',
+    )
+  })
+})
+
+describe('polar expressionValidator (variable: theta)', () => {
+  const validPolarExpressions = [
+    '2',
+    'theta',
+    '2theta',
+    '2*cos(3*theta)',
+    '1/cos(theta)',
+    'sqrt(theta)',
+    'r = 2',
+    'R = -2',
+    'r(theta) = 2 + 2*cos(theta)',
+    'R(theta) = 3*cos(2*theta)',
+    '(theta+1)theta',
+    'theta(theta+1)',
+    '2(theta+1)',
+  ]
+
+  for (const expr of validPolarExpressions) {
+    it(`accepts polar "${expr}"`, () => {
+      const result = validateExpressionSyntax(expr, { variable: 'theta' })
+      assert.equal(result.status, 'valid', result.message ?? '')
+    })
+  }
+
+  const invalidPolarExpressions = [
+    'x',
+    'y',
+    't',
+    'r + 1',
+    'r =',
+    'r(theta) =',
+    'r(T) = cos(theta)',
+    '2 theta',
+    '2sin(theta)',
+    '2pi',
+    'unknown(theta)',
+    'a'.repeat(501),
+  ]
+
+  for (const expr of invalidPolarExpressions) {
+    it(`rejects polar "${expr}"`, () => {
+      const result = validateExpressionSyntax(expr, { variable: 'theta' })
+      assert.equal(result.status, 'invalid')
+      assert.ok(result.message)
+    })
+  }
+
+  it('distinguishes empty polar input from invalid syntax', () => {
+    const emptyResult = validateExpressionSyntax('   ', { variable: 'theta' })
+    assert.equal(emptyResult.status, 'empty')
+    assert.equal(emptyResult.message, null)
   })
 })

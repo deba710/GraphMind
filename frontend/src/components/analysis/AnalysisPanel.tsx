@@ -12,6 +12,7 @@ import type {
   EquationPlotState,
   GraphInterval,
   GraphMode,
+  PolarInputProps,
   SamplingConfig,
   ValidatedEquation,
 } from '../../types/workspace'
@@ -28,11 +29,13 @@ import {
   formatParametricDomains,
   formatParametricSamplingMetadata,
   formatPiecewiseSummary,
+  formatPolarSummary,
 } from '../../utils/analysisFormat'
 import { isImplicitAnalysisStale } from '../../utils/implicitState'
 import { isInequalityAnalysisStale } from '../../utils/inequalityState'
 import { isParametricAnalysisStale } from '../../utils/parametricState'
 import { isPiecewiseAnalysisStale } from '../../utils/piecewiseState'
+import { isPolarAnalysisStale } from '../../utils/polarState'
 import type {
   ImplicitInputProps,
   InequalityInputProps,
@@ -50,6 +53,7 @@ interface AnalysisPanelProps {
   implicit?: ImplicitInputProps
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
+  polar?: PolarInputProps
   interval?: GraphInterval
   isXIntervalValid?: boolean
   sampling?: SamplingConfig
@@ -64,6 +68,7 @@ export function AnalysisPanel({
   implicit,
   piecewise,
   inequality,
+  polar,
   interval,
   isXIntervalValid = true,
   sampling,
@@ -72,6 +77,7 @@ export function AnalysisPanel({
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
+  const isPolar = graphMode === 'polar' && Boolean(polar)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const [selectedEquationId, setSelectedEquationId] = useState<string | null>(
     null,
@@ -329,7 +335,57 @@ export function AnalysisPanel({
     [activeInequalityData],
   )
 
+  const polarPlotState = polar?.plotState
+  const hasPolarInput = Boolean(polar?.expression.trim())
+
+  const isPolarStale = useMemo(() => {
+    if (!isPolar || !polar) {
+      return false
+    }
+    return isPolarAnalysisStale({
+      plotState: polarPlotState,
+      rExpression: polar.expression,
+      thetaInterval: polar.displayThetaInterval,
+      isThetaIntervalValid: polar.thetaValidation.isValid,
+      sampling,
+    })
+  }, [isPolar, polar, polarPlotState, sampling])
+
+  const activePolarData =
+    isPolar &&
+    polarPlotState?.status === 'success' &&
+    polarPlotState.data &&
+    !isPolarStale
+      ? polarPlotState.data
+      : null
+
+  const polarSummary = useMemo(
+    () => (activePolarData ? formatPolarSummary(activePolarData) : null),
+    [activePolarData],
+  )
+
   const statusBadge = useMemo(() => {
+    if (isPolar) {
+      if (!hasPolarInput) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (polarPlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (polarPlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isPolarStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (polarSummary) {
+        if (!polarSummary.isComplete) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
     if (isPiecewise) {
       if (!hasPiecewiseInput) {
         return { label: 'Waiting', variant: 'neutral' as const }
@@ -443,6 +499,11 @@ export function AnalysisPanel({
     }
     return { label: 'Standby', variant: 'neutral' as const }
   }, [
+    isPolar,
+    hasPolarInput,
+    polarPlotState?.status,
+    isPolarStale,
+    polarSummary,
     isPiecewise,
     hasPiecewiseInput,
     piecewisePlotState?.status,
@@ -476,6 +537,24 @@ export function AnalysisPanel({
   ])
 
   const unavailableMessage = useMemo(() => {
+    if (isPolar) {
+      if (!hasPolarInput) {
+        return null
+      }
+      if (polarPlotState?.status === 'loading') {
+        return 'Evaluating polar curve and running theta-domain analysis...'
+      }
+      if (polarPlotState?.status === 'error') {
+        const errorText = polarPlotState.error ?? 'Polar evaluation failed.'
+        return polarPlotState.data
+          ? `${errorText} Showing the last successful graph.`
+          : errorText
+      }
+      if (isPolarStale) {
+        return 'Polar inputs changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
     if (isPiecewise) {
       if (!hasPiecewiseInput) {
         return null
@@ -566,6 +645,10 @@ export function AnalysisPanel({
     }
     return null
   }, [
+    isPolar,
+    hasPolarInput,
+    polarPlotState,
+    isPolarStale,
     isPiecewise,
     hasPiecewiseInput,
     piecewisePlotState,
@@ -588,24 +671,28 @@ export function AnalysisPanel({
     isStale,
   ])
 
-  const activeErrorNotice = isPiecewise
-    ? piecewisePlotState?.status === 'error'
-    : isInequality
-      ? inequalityPlotState?.status === 'error'
-      : isImplicit
-        ? implicitPlotState?.status === 'error'
-        : isParametric
-          ? parametricPlotState?.status === 'error'
-          : activePlotState?.status === 'error'
-  const activeWarnNotice = isPiecewise
-    ? isPiecewiseStale
-    : isInequality
-      ? isInequalityStale
-      : isImplicit
-        ? isImplicitStale
-        : isParametric
-          ? isParametricStale
-          : isStale
+  const activeErrorNotice = isPolar
+    ? polarPlotState?.status === 'error'
+    : isPiecewise
+      ? piecewisePlotState?.status === 'error'
+      : isInequality
+        ? inequalityPlotState?.status === 'error'
+        : isImplicit
+          ? implicitPlotState?.status === 'error'
+          : isParametric
+            ? parametricPlotState?.status === 'error'
+            : activePlotState?.status === 'error'
+  const activeWarnNotice = isPolar
+    ? isPolarStale
+    : isPiecewise
+      ? isPiecewiseStale
+      : isInequality
+        ? isInequalityStale
+        : isImplicit
+          ? isImplicitStale
+          : isParametric
+            ? isParametricStale
+            : isStale
 
   return (
     <div className="panel-content analysis-panel">
@@ -639,7 +726,7 @@ export function AnalysisPanel({
         </div>
       </div>
 
-      {!isImplicit && !isPiecewise && !isInequality && !isParametric && nonEmptyEquations.length > 1 && (
+      {!isImplicit && !isPiecewise && !isInequality && !isPolar && !isParametric && nonEmptyEquations.length > 1 && (
         <div
           className="analysis-equation-tabs"
           role="tablist"
@@ -687,7 +774,202 @@ export function AnalysisPanel({
       <div
         className={`analysis-sections-grid ${isMobileExpanded ? '' : 'analysis-sections-grid--mobile-collapsed'}`}
       >
-        {isPiecewise ? (
+        {isPolar ? (
+          <>
+            <AnalysisSection
+              title="Polar Domain"
+              icon={<Compass size={14} />}
+              emptyLabel="Polar expression, θ interval, and continuous domain in θ will appear after graphing."
+            >
+              {activePolarData && polarSummary ? (
+                <div className="analysis-card-stack">
+                  <div className="analysis-value-box">
+                    <span className="analysis-mono-value">
+                      {polarSummary.rExpression}
+                    </span>
+                  </div>
+                  <div
+                    className={`analysis-value-box ${polarSummary.domain.isUnresolved ? 'analysis-value-box--warn' : ''}`}
+                  >
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Domain in θ</span>
+                      <span className="analysis-mono-value">
+                        {polarSummary.domain.summary}
+                      </span>
+                    </div>
+                    {polarSummary.domain.reason && (
+                      <p className="analysis-subnote">
+                        {polarSummary.domain.reason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Theta Discontinuities"
+              icon={<GitCommitHorizontal size={14} />}
+              emptyLabel="Polar singularities, jump/removable discontinuities, excluded boundaries, and uncertain brackets will appear here."
+            >
+              {activePolarData && polarSummary ? (
+                <div className="analysis-card-stack">
+                  {!polarSummary.completeness.isComplete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {polarSummary.completeness.label}
+                        </div>
+                        {polarSummary.completeness.reason && (
+                          <div className="analysis-subnote">
+                            {polarSummary.completeness.reason}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {polarSummary.discontinuityCount === 0 ? (
+                    <div className="analysis-empty">
+                      <span>
+                        {polarSummary.completeness.isComplete
+                          ? 'No θ discontinuities detected on this interval.'
+                          : 'No θ discontinuities confirmed before analysis stopped.'}
+                      </span>
+                    </div>
+                  ) : (
+                    <ul
+                      className="analysis-list"
+                      aria-label="Theta discontinuities"
+                    >
+                      {polarSummary.discontinuities.map((item, index) => (
+                        <li
+                          key={`${item.thetaLabel}-${item.kind}-${index}`}
+                          className="analysis-list-item analysis-list-item--stacked"
+                        >
+                          <div className="analysis-list-row">
+                            <span className="analysis-mono-value">
+                              {item.thetaLabel}
+                            </span>
+                            <span
+                              className={`analysis-tag ${
+                                item.kind === 'uncertain'
+                                  ? 'analysis-tag--warn'
+                                  : item.kind === 'removable'
+                                    ? 'analysis-tag--muted'
+                                    : 'analysis-tag--accent'
+                              }`}
+                            >
+                              {item.kindLabel}
+                            </span>
+                          </div>
+                          <span className="analysis-subnote">
+                            Source: {item.source}
+                            {item.limitLabel ? ` · ${item.limitLabel}` : ''}
+                            {item.bracketLabel
+                              ? ` · Bracket ${item.bracketLabel}`
+                              : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Sampling & Budget"
+              icon={<Activity size={14} />}
+              emptyLabel="Adaptive sampling, evaluation budget, and stop reasons will appear here."
+            >
+              {activePolarData && polarSummary ? (
+                <div className="analysis-card-stack">
+                  <dl className="analysis-kv-grid">
+                    <div className="analysis-kv-row">
+                      <dt>Method</dt>
+                      <dd className="analysis-mono-value">
+                        {polarSummary.sampling.methodLabel} (
+                        {polarSummary.sampling.completenessLabel})
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Evaluations</dt>
+                      <dd className="analysis-mono-value">
+                        {polarSummary.sampling.evaluationsLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Coordinates</dt>
+                      <dd className="analysis-mono-value">
+                        {polarSummary.sampling.coordinatesLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Max depth</dt>
+                      <dd className="analysis-mono-value">
+                        {polarSummary.sampling.depthLabel}
+                      </dd>
+                    </div>
+                    <div className="analysis-kv-row">
+                      <dt>Budget exhausted</dt>
+                      <dd className="analysis-mono-value">
+                        {polarSummary.sampling.budgetExhausted ? 'Yes' : 'No'}
+                      </dd>
+                    </div>
+                  </dl>
+                  {polarSummary.sampling.stopReasons.length > 0 && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">Stop reasons</div>
+                        <div className="analysis-subnote">
+                          {polarSummary.sampling.stopReasons.join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Coordinates"
+              icon={<Crosshair size={14} />}
+              emptyLabel="Sampled polar coordinate summary will appear after graphing."
+            >
+              {polarSummary ? (
+                <dl className="analysis-kv-grid">
+                  <div className="analysis-kv-row">
+                    <dt>Samples</dt>
+                    <dd className="analysis-mono-value">
+                      {polarSummary.totalPoints}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>θ interval</dt>
+                    <dd className="analysis-mono-value">
+                      {polarSummary.thetaIntervalLabel}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>Defined / Undefined</dt>
+                    <dd className="analysis-mono-value">
+                      {polarSummary.definedCount} /{' '}
+                      {polarSummary.undefinedCount}
+                    </dd>
+                  </div>
+                  <div className="analysis-kv-row">
+                    <dt>Sampled r range</dt>
+                    <dd className="analysis-mono-value">
+                      {polarSummary.rRangeLabel}
+                    </dd>
+                  </div>
+                </dl>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : isPiecewise ? (
           <>
             <AnalysisSection
               title="Piecewise Overview"

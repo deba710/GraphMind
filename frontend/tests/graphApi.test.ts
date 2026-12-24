@@ -6,7 +6,9 @@ import {
   fetchInequalityGraph,
   fetchParametricGraph,
   fetchPiecewiseGraph,
+  fetchPolarGraph,
   GraphApiError,
+  isPolarResponsePayload,
   resolveApiBaseUrl,
   type GraphRequestPhase,
 } from '../src/services/graphApi.ts'
@@ -18,6 +20,8 @@ import type {
   ParametricResponsePayload,
   PiecewiseRequestPayload,
   PiecewiseResponsePayload,
+  PolarRequestPayload,
+  PolarResponsePayload,
 } from '../src/services/graphTypes.ts'
 
 const SAMPLE_PAYLOAD: GraphRequestPayload = {
@@ -993,5 +997,202 @@ describe('fetchInequalityGraph', () => {
           err.retryable === false,
       )
     }
+  })
+})
+
+const POLAR_PAYLOAD: PolarRequestPayload = {
+  r_expression: 'r = 1/cos(theta)',
+  theta_min: 0,
+  theta_max: 2 * Math.PI,
+  samples: 500,
+  adaptive: false,
+}
+
+function makePolarResponse(): PolarResponsePayload {
+  return {
+    success: true,
+    r_expression: 'r = 1/cos(theta)',
+    adaptive: false,
+    total_points: 3,
+    coordinates: [
+      { theta: 0, r: 1, x: 1, y: 0 },
+      { theta: Math.PI / 2, r: null, x: null, y: null },
+      { theta: Math.PI, r: -1, x: -1, y: 0 },
+    ],
+    interval: { theta_min: 0, theta_max: 2 * Math.PI },
+    domain: {
+      status: 'success',
+      equation: '1/cos(theta)',
+      domain: {
+        type: 'complement',
+        base: { type: 'all_reals' },
+        excluded: { type: 'integer_lattice', offset: 'pi/2', step: 'pi' },
+      },
+      boundaries: [{ value: 'pi/2', included: false }],
+    },
+    theta_discontinuities: [
+      {
+        theta: Math.PI / 2,
+        kind: 'singularity',
+        source: 'symbolic',
+        bracket: [1.56, 1.58],
+      },
+      {
+        theta: (3 * Math.PI) / 2,
+        kind: 'removable',
+        source: 'limit_check',
+        limit_value: 0,
+      },
+      {
+        theta: 0.5,
+        kind: 'jump_discontinuity',
+        source: 'limit_check',
+      },
+      {
+        theta: 0,
+        kind: 'excluded_boundary',
+        source: 'domain',
+      },
+      {
+        theta: 4.5,
+        kind: 'uncertain',
+        source: 'numerical',
+        bracket: [4.49, 4.51],
+      },
+    ],
+    theta_discontinuity_analysis: {
+      status: 'complete',
+      is_complete: true,
+      truncated: false,
+      failed: false,
+      max_candidates: 200,
+      reason: null,
+    },
+    sampling_metadata: {
+      sampling_method: 'uniform',
+      evaluations_used: 3,
+      max_evaluations: 150000,
+      max_depth_reached: 0,
+      max_depth: 10,
+      coordinate_count: 3,
+      max_coordinates: 50000,
+      is_complete: true,
+      budget_exhausted: false,
+      evaluation_budget_exhausted: false,
+      coordinate_budget_exhausted: false,
+      depth_limit_reached: false,
+      stop_reasons: [],
+    },
+  }
+}
+
+describe('fetchPolarGraph', () => {
+  it('posts to /api/v1/polar with payload and accepts valid discontinuity and nullable coordinates', async () => {
+    let capturedUrl = ''
+    let capturedBody = ''
+    const expected = makePolarResponse()
+
+    const result = await fetchPolarGraph(POLAR_PAYLOAD, undefined, {
+      isDev: true,
+      fetchFn: async (input, init) => {
+        capturedUrl = String(input)
+        capturedBody = String(init?.body ?? '')
+        return new Response(JSON.stringify(expected), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+
+    assert.equal(capturedUrl, '/api/v1/polar')
+    assert.deepEqual(JSON.parse(capturedBody), POLAR_PAYLOAD)
+    assert.deepEqual(result, expected)
+    assert.equal(isPolarResponsePayload(expected), true)
+  })
+
+  it('rejects malformed top-level, coordinate, discontinuity, interval, sampling, and domain payloads', async () => {
+    const badCoordTheta = makePolarResponse()
+    ;(badCoordTheta.coordinates[0] as unknown as Record<string, unknown>).theta =
+      '0'
+
+    const badDiscontinuityKind = makePolarResponse()
+    ;(
+      badDiscontinuityKind.theta_discontinuities[0] as unknown as Record<
+        string,
+        unknown
+      >
+    ).kind = 'pole'
+
+    const badInterval = makePolarResponse()
+    badInterval.interval = { theta_min: 2, theta_max: 2 }
+
+    const missingSampling = makePolarResponse() as unknown as Record<
+      string,
+      unknown
+    >
+    delete missingSampling.sampling_metadata
+
+    const badDomain = makePolarResponse() as unknown as Record<string, unknown>
+    badDomain.domain = {
+      status: 'unresolved',
+      equation: '1/cos(theta)',
+      domain: null,
+      boundaries: [],
+    }
+
+    const badDiscontinuityMeta = makePolarResponse() as unknown as Record<
+      string,
+      unknown
+    >
+    badDiscontinuityMeta.theta_discontinuity_analysis = {
+      status: 'invalid',
+      is_complete: true,
+      truncated: false,
+      failed: false,
+      max_candidates: 200,
+    }
+
+    for (const badPayload of [
+      null,
+      { success: true },
+      badCoordTheta,
+      badDiscontinuityKind,
+      badInterval,
+      missingSampling,
+      badDomain,
+      badDiscontinuityMeta,
+    ]) {
+      assert.equal(isPolarResponsePayload(badPayload), false)
+      await assert.rejects(
+        () =>
+          fetchPolarGraph(POLAR_PAYLOAD, undefined, {
+            isDev: true,
+            maxRetries: 0,
+            fetchFn: async () =>
+              new Response(JSON.stringify(badPayload), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+          }),
+        (err: unknown) =>
+          err instanceof GraphApiError &&
+          err.status === 502 &&
+          err.retryable === false,
+      )
+    }
+  })
+
+  it('supports AbortController cancellation', async () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    await assert.rejects(
+      () =>
+        fetchPolarGraph(POLAR_PAYLOAD, controller.signal, {
+          isDev: true,
+          fetchFn: async () => makePolarResponse() as unknown as Response,
+        }),
+      (err: unknown) => err instanceof Error && err.name === 'AbortError',
+    )
   })
 })

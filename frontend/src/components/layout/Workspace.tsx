@@ -7,6 +7,7 @@ import type {
   GraphViewOptions,
   IntervalInputState,
   IntervalValidationResult,
+  PolarInputProps,
   SamplingConfig,
   ValidatedEquation,
 } from '../../types/workspace'
@@ -37,6 +38,7 @@ interface WorkspaceProps {
   implicit: ImplicitInputProps
   piecewise: PiecewiseInputProps
   inequality: InequalityInputProps
+  polar?: PolarInputProps
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
   hasNonEmptyEquation: boolean
@@ -75,6 +77,7 @@ export function Workspace({
   implicit,
   piecewise,
   inequality,
+  polar,
   sampling,
   viewOptions,
   hasNonEmptyEquation,
@@ -113,6 +116,7 @@ export function Workspace({
           implicit={implicit}
           piecewise={piecewise}
           inequality={inequality}
+          polar={polar}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}
@@ -140,6 +144,7 @@ export function Workspace({
           implicit={implicit}
           piecewise={piecewise}
           inequality={inequality}
+          polar={polar}
           connectionPhase={connectionPhase}
           isPlotting={isPlotting}
           hasRetryableError={hasRetryableError}
@@ -165,6 +170,7 @@ export function Workspace({
           implicit={implicit}
           piecewise={piecewise}
           inequality={inequality}
+          polar={polar}
           interval={displayInterval}
           sampling={sampling}
           isXIntervalValid={intervalValidation.isValid}

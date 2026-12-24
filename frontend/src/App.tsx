@@ -85,6 +85,18 @@ function App() {
           onUpdateYMax: workspace.inequality.updateYMax,
           onUpdateResolution: workspace.inequality.updateResolution,
         }}
+        polar={{
+          expression: workspace.polar.expression,
+          validation: workspace.polar.validation,
+          thetaMinInput: workspace.polar.thetaMinInput,
+          thetaMaxInput: workspace.polar.thetaMaxInput,
+          thetaValidation: workspace.polar.thetaValidation,
+          displayThetaInterval: workspace.polar.displayThetaInterval,
+          plotState: workspace.polar.plotState,
+          onChangeExpression: workspace.polar.updateExpression,
+          onUpdateThetaMin: workspace.polar.updateThetaMin,
+          onUpdateThetaMax: workspace.polar.updateThetaMax,
+        }}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
         hasNonEmptyEquation={workspace.hasNonEmptyEquation}
