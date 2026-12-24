@@ -12,6 +12,7 @@ import type {
   IntervalValidationResult,
   ParametricPlotState,
   PiecewisePlotState,
+  PolarInputProps,
   SamplingConfig,
   ValidatedEquation,
   ValidatedInequalityCondition,
@@ -25,6 +26,7 @@ import { InequalityEditor } from './InequalityEditor'
 import { IntervalControls } from './IntervalControls'
 import { ParametricEditor } from './ParametricEditor'
 import { PiecewiseEditor } from './PiecewiseEditor'
+import { PolarEditor } from './PolarEditor'
 
 export interface PiecewiseInputProps {
   branches: ValidatedPiecewiseBranch[]
@@ -100,6 +102,7 @@ interface EquationPanelProps {
   implicit?: ImplicitInputProps
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
+  polar?: PolarInputProps
   sampling: SamplingConfig
   hasNonEmptyEquation: boolean
   hasInvalidEquation: boolean
@@ -129,6 +132,7 @@ export function EquationPanel({
   implicit,
   piecewise,
   inequality,
+  polar,
   sampling,
   hasNonEmptyEquation,
   hasInvalidEquation,
@@ -150,12 +154,16 @@ export function EquationPanel({
   const isImplicit = graphMode === 'implicit' && Boolean(implicit)
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
+  const isPolar = graphMode === 'polar' && Boolean(polar)
   const isCartesian =
-    !isParametric && !isImplicit && !isPiecewise && !isInequality
+    !isParametric && !isImplicit && !isPiecewise && !isInequality && !isPolar
 
-  const activeIntervalValidation = isParametric
-    ? parametric.tValidation
-    : intervalValidation
+  const activeIntervalValidation =
+    isPolar && polar
+      ? polar.thetaValidation
+      : isParametric
+        ? parametric.tValidation
+        : intervalValidation
   const hasInvalidBounds =
     (isImplicit && implicit
       ? !intervalValidation.isValid || !implicit.yValidation.isValid
@@ -166,7 +174,9 @@ export function EquationPanel({
         : !activeIntervalValidation.isValid)
 
   const canSubmitGraph =
-    isPiecewise && piecewise
+    isPolar && polar
+      ? polar.thetaValidation.isValid && polar.validation.status === 'valid'
+      : isPiecewise && piecewise
       ? intervalValidation.isValid && piecewise.validation.isValid
       : isInequality && inequality
         ? intervalValidation.isValid &&
@@ -263,9 +273,25 @@ export function EquationPanel({
         >
           Inequality
         </button>
+        <button
+          type="button"
+          className={`mode-selector-button ${isPolar ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isPolar}
+          onClick={() => onChangeGraphMode('polar')}
+        >
+          Polar
+        </button>
       </div>
 
-      {isPiecewise && piecewise ? (
+      {isPolar && polar ? (
+        <PolarEditor
+          expression={polar.expression}
+          validation={polar.validation}
+          plotState={polar.plotState}
+          onChangeExpression={polar.onChangeExpression}
+          onSubmit={onGraphAction}
+        />
+      ) : isPiecewise && piecewise ? (
         <PiecewiseEditor
           branches={piecewise.branches}
           validation={piecewise.validation}
@@ -329,7 +355,7 @@ export function EquationPanel({
           <strong>
             {isImplicit || isInequality
               ? 'Bounds & Resolution'
-              : isParametric
+              : isParametric || isPolar
                 ? 'Parameter & Sampling'
                 : 'Interval & Sampling'}
           </strong>
@@ -450,6 +476,51 @@ export function EquationPanel({
                     onChange={(event) =>
                       implicit.onUpdateResolution(Number(event.target.value))
                     }
+                  />
+                </label>
+              </div>
+            </section>
+          </>
+        ) : isPolar && polar ? (
+          <>
+            <IntervalControls
+              inputs={{
+                xMinInput: polar.thetaMinInput,
+                xMaxInput: polar.thetaMaxInput,
+              }}
+              validation={polar.thetaValidation}
+              heading="Angle interval"
+              headingId="polar-interval-heading"
+              minLabel="θ min"
+              maxLabel="θ max"
+              minAriaLabel="theta minimum"
+              maxAriaLabel="theta maximum"
+              onChangeXMin={polar.onUpdateThetaMin}
+              onChangeXMax={polar.onUpdateThetaMax}
+            />
+            <section className="control-section" aria-labelledby="sampling-heading">
+              <h2 id="sampling-heading">Sampling</h2>
+              <div className="sampling-row">
+                <label>
+                  <span>Points</span>
+                  <input
+                    type="number"
+                    value={sampling.points}
+                    min={2}
+                    max={10000}
+                    step={50}
+                    onChange={(event) =>
+                      onUpdateSamplingPoints(Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label className="toggle-row">
+                  <span>Adaptive</span>
+                  <input
+                    type="checkbox"
+                    checked={sampling.adaptive}
+                    onChange={onToggleAdaptiveSampling}
+                    aria-label="Adaptive sampling"
                   />
                 </label>
               </div>

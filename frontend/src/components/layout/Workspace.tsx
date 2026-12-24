@@ -116,6 +116,7 @@ export function Workspace({
           implicit={implicit}
           piecewise={piecewise}
           inequality={inequality}
+          polar={polar}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}
