@@ -264,3 +264,53 @@ export interface InequalityResponsePayload {
   explicit_branches: InequalityExplicitBranch[] | null
   metadata: InequalityMetadata
 }
+
+export interface PolarRequestPayload {
+  r_expression: string
+  theta_min: number
+  theta_max: number
+  samples: number
+  adaptive: boolean
+}
+
+export interface PolarCoordinatePoint {
+  theta: number
+  r: number | null
+  x: number | null
+  y: number | null
+}
+
+export type PolarDiscontinuityKind =
+  | 'singularity'
+  | 'jump_discontinuity'
+  | 'removable'
+  | 'excluded_boundary'
+  | 'uncertain'
+
+export interface PolarDiscontinuity {
+  theta: number
+  kind: PolarDiscontinuityKind
+  source: string
+  limit_value?: number
+  bracket?: [number, number]
+}
+
+export type PolarDiscontinuityAnalysisMetadata = DiscontinuityAnalysisMetadata
+
+export type PolarSamplingMetadata = ParametricSamplingMetadata
+
+export interface PolarResponsePayload {
+  success: boolean
+  r_expression: string
+  adaptive: boolean
+  total_points: number
+  coordinates: PolarCoordinatePoint[]
+  interval: {
+    theta_min: number
+    theta_max: number
+  }
+  domain: DomainResult
+  theta_discontinuities: PolarDiscontinuity[]
+  theta_discontinuity_analysis: PolarDiscontinuityAnalysisMetadata
+  sampling_metadata: PolarSamplingMetadata
+}
