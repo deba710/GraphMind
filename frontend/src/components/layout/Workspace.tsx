@@ -9,6 +9,7 @@ import type {
   IntervalValidationResult,
   PolarInputProps,
   SamplingConfig,
+  Surface3DInputProps,
   ValidatedEquation,
 } from '../../types/workspace'
 import { AnalysisPanel } from '../analysis/AnalysisPanel'
@@ -39,6 +40,7 @@ interface WorkspaceProps {
   piecewise: PiecewiseInputProps
   inequality: InequalityInputProps
   polar?: PolarInputProps
+  surface3d?: Surface3DInputProps
   sampling: SamplingConfig
   viewOptions: GraphViewOptions
   hasNonEmptyEquation: boolean
@@ -78,6 +80,7 @@ export function Workspace({
   piecewise,
   inequality,
   polar,
+  surface3d,
   sampling,
   viewOptions,
   hasNonEmptyEquation,
@@ -117,6 +120,7 @@ export function Workspace({
           piecewise={piecewise}
           inequality={inequality}
           polar={polar}
+          surface3d={surface3d}
           sampling={sampling}
           hasNonEmptyEquation={hasNonEmptyEquation}
           hasInvalidEquation={hasInvalidEquation}
@@ -145,6 +149,7 @@ export function Workspace({
           piecewise={piecewise}
           inequality={inequality}
           polar={polar}
+          surface3d={surface3d}
           connectionPhase={connectionPhase}
           isPlotting={isPlotting}
           hasRetryableError={hasRetryableError}
@@ -171,6 +176,7 @@ export function Workspace({
           piecewise={piecewise}
           inequality={inequality}
           polar={polar}
+          surface3d={surface3d}
           interval={displayInterval}
           sampling={sampling}
           isXIntervalValid={intervalValidation.isValid}

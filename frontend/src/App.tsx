@@ -97,6 +97,34 @@ function App() {
           onUpdateThetaMin: workspace.polar.updateThetaMin,
           onUpdateThetaMax: workspace.polar.updateThetaMax,
         }}
+        surface3d={{
+          expression: workspace.surface3d.expression,
+          validation: workspace.surface3d.validation,
+          xMinInput: workspace.surface3d.xMinInput,
+          xMaxInput: workspace.surface3d.xMaxInput,
+          xValidation: workspace.surface3d.xValidation,
+          displayXInterval: workspace.surface3d.displayXInterval,
+          yMinInput: workspace.surface3d.yMinInput,
+          yMaxInput: workspace.surface3d.yMaxInput,
+          yValidation: workspace.surface3d.yValidation,
+          displayYInterval: workspace.surface3d.displayYInterval,
+          bounds: workspace.surface3d.bounds,
+          nx: workspace.surface3d.nx,
+          ny: workspace.surface3d.ny,
+          gridValidation: workspace.surface3d.gridValidation,
+          renderMode: workspace.surface3d.renderMode,
+          normalizeZScale: workspace.surface3d.normalizeZScale,
+          plotState: workspace.surface3d.plotState,
+          onChangeExpression: workspace.surface3d.updateExpression,
+          onUpdateXMin: workspace.surface3d.updateXMin,
+          onUpdateXMax: workspace.surface3d.updateXMax,
+          onUpdateYMin: workspace.surface3d.updateYMin,
+          onUpdateYMax: workspace.surface3d.updateYMax,
+          onUpdateNx: workspace.surface3d.updateNx,
+          onUpdateNy: workspace.surface3d.updateNy,
+          onChangeRenderMode: workspace.surface3d.setRenderMode,
+          onToggleNormalizeZScale: workspace.surface3d.toggleNormalizeZScale,
+        }}
         sampling={workspace.sampling}
         viewOptions={workspace.viewOptions}
         hasNonEmptyEquation={workspace.hasNonEmptyEquation}

@@ -14,8 +14,10 @@ import type {
   GraphMode,
   PolarInputProps,
   SamplingConfig,
+  Surface3DInputProps,
   ValidatedEquation,
 } from '../../types/workspace'
+import { isSurface3DAnalysisStale } from '../../utils/surface3dState'
 import {
   formatDiscontinuityAnalysisStatus,
   formatDiscontinuityDetail,
@@ -30,6 +32,7 @@ import {
   formatParametricSamplingMetadata,
   formatPiecewiseSummary,
   formatPolarSummary,
+  formatSurface3DSummary,
 } from '../../utils/analysisFormat'
 import { isImplicitAnalysisStale } from '../../utils/implicitState'
 import { isInequalityAnalysisStale } from '../../utils/inequalityState'
@@ -54,6 +57,7 @@ interface AnalysisPanelProps {
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
   polar?: PolarInputProps
+  surface3d?: Surface3DInputProps
   interval?: GraphInterval
   isXIntervalValid?: boolean
   sampling?: SamplingConfig
@@ -69,6 +73,7 @@ export function AnalysisPanel({
   piecewise,
   inequality,
   polar,
+  surface3d,
   interval,
   isXIntervalValid = true,
   sampling,
@@ -78,6 +83,7 @@ export function AnalysisPanel({
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
   const isPolar = graphMode === 'polar' && Boolean(polar)
+  const isSurface3D = graphMode === 'surface3d' && Boolean(surface3d)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const [selectedEquationId, setSelectedEquationId] = useState<string | null>(
     null,
@@ -364,7 +370,61 @@ export function AnalysisPanel({
     [activePolarData],
   )
 
+  const surface3dPlotState = surface3d?.plotState
+  const hasSurface3DInput = Boolean(surface3d?.expression.trim())
+
+  const isSurface3DStale = useMemo(() => {
+    if (!isSurface3D || !surface3d) {
+      return false
+    }
+    return isSurface3DAnalysisStale({
+      plotState: surface3dPlotState,
+      expression: surface3d.expression,
+      bounds: surface3d.bounds,
+      isXIntervalValid: surface3d.xValidation.isValid,
+      isYIntervalValid: surface3d.yValidation.isValid,
+      nx: surface3d.nx,
+      ny: surface3d.ny,
+      isGridValid: surface3d.gridValidation.isValid,
+    })
+  }, [isSurface3D, surface3d, surface3dPlotState])
+
+  const activeSurface3DData =
+    isSurface3D &&
+    surface3dPlotState?.status === 'success' &&
+    surface3dPlotState.data &&
+    !isSurface3DStale
+      ? surface3dPlotState.data
+      : null
+
+  const surface3DSummary = useMemo(
+    () =>
+      activeSurface3DData ? formatSurface3DSummary(activeSurface3DData) : null,
+    [activeSurface3DData],
+  )
+
   const statusBadge = useMemo(() => {
+    if (isSurface3D) {
+      if (!hasSurface3DInput) {
+        return { label: 'Waiting', variant: 'neutral' as const }
+      }
+      if (surface3dPlotState?.status === 'loading') {
+        return { label: 'Calculating', variant: 'neutral' as const }
+      }
+      if (surface3dPlotState?.status === 'error') {
+        return { label: 'Error', variant: 'error' as const }
+      }
+      if (isSurface3DStale) {
+        return { label: 'Outdated', variant: 'warn' as const }
+      }
+      if (surface3DSummary) {
+        if (!surface3DSummary.isComplete) {
+          return { label: 'Partial', variant: 'warn' as const }
+        }
+        return { label: 'Analyzed', variant: 'ok' as const }
+      }
+      return { label: 'Standby', variant: 'neutral' as const }
+    }
     if (isPolar) {
       if (!hasPolarInput) {
         return { label: 'Waiting', variant: 'neutral' as const }
@@ -504,6 +564,11 @@ export function AnalysisPanel({
     polarPlotState?.status,
     isPolarStale,
     polarSummary,
+    isSurface3D,
+    hasSurface3DInput,
+    surface3dPlotState?.status,
+    isSurface3DStale,
+    surface3DSummary,
     isPiecewise,
     hasPiecewiseInput,
     piecewisePlotState?.status,
@@ -537,6 +602,24 @@ export function AnalysisPanel({
   ])
 
   const unavailableMessage = useMemo(() => {
+    if (isSurface3D) {
+      if (!hasSurface3DInput) {
+        return null
+      }
+      if (surface3dPlotState?.status === 'loading') {
+        return 'Evaluating 3D surface grid...'
+      }
+      if (surface3dPlotState?.status === 'error') {
+        const errorText = surface3dPlotState.error ?? '3D surface evaluation failed.'
+        return surface3dPlotState.data
+          ? `${errorText} Showing the last successful surface.`
+          : errorText
+      }
+      if (isSurface3DStale) {
+        return '3D surface inputs changed since the last graph. Select Graph to refresh analysis.'
+      }
+      return null
+    }
     if (isPolar) {
       if (!hasPolarInput) {
         return null
@@ -649,6 +732,10 @@ export function AnalysisPanel({
     hasPolarInput,
     polarPlotState,
     isPolarStale,
+    isSurface3D,
+    hasSurface3DInput,
+    surface3dPlotState,
+    isSurface3DStale,
     isPiecewise,
     hasPiecewiseInput,
     piecewisePlotState,
@@ -671,8 +758,10 @@ export function AnalysisPanel({
     isStale,
   ])
 
-  const activeErrorNotice = isPolar
-    ? polarPlotState?.status === 'error'
+  const activeErrorNotice = isSurface3D
+    ? surface3dPlotState?.status === 'error'
+    : isPolar
+      ? polarPlotState?.status === 'error'
     : isPiecewise
       ? piecewisePlotState?.status === 'error'
       : isInequality
@@ -682,8 +771,10 @@ export function AnalysisPanel({
           : isParametric
             ? parametricPlotState?.status === 'error'
             : activePlotState?.status === 'error'
-  const activeWarnNotice = isPolar
-    ? isPolarStale
+  const activeWarnNotice = isSurface3D
+    ? isSurface3DStale
+    : isPolar
+      ? isPolarStale
     : isPiecewise
       ? isPiecewiseStale
       : isInequality
@@ -726,7 +817,7 @@ export function AnalysisPanel({
         </div>
       </div>
 
-      {!isImplicit && !isPiecewise && !isInequality && !isPolar && !isParametric && nonEmptyEquations.length > 1 && (
+      {!isSurface3D && !isImplicit && !isPiecewise && !isInequality && !isPolar && !isParametric && nonEmptyEquations.length > 1 && (
         <div
           className="analysis-equation-tabs"
           role="tablist"
@@ -774,7 +865,97 @@ export function AnalysisPanel({
       <div
         className={`analysis-sections-grid ${isMobileExpanded ? '' : 'analysis-sections-grid--mobile-collapsed'}`}
       >
-        {isPolar ? (
+        {isSurface3D ? (
+          <>
+            <AnalysisSection
+              title="Surface & Domain"
+              icon={<Compass size={14} />}
+              emptyLabel="3D expression, X/Y bounds, and Z range will appear after graphing."
+            >
+              {activeSurface3DData && surface3DSummary ? (
+                <div className="analysis-card-stack">
+                  <div className="analysis-value-box">
+                    <span className="analysis-mono-value">
+                      {surface3DSummary.expression}
+                    </span>
+                    {surface3DSummary.normalizedExpression !==
+                      surface3DSummary.expression && (
+                      <p className="analysis-subnote">
+                        Normalized: {surface3DSummary.normalizedExpression}
+                      </p>
+                    )}
+                  </div>
+                  <div className="analysis-value-box">
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">X domain</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.xRangeLabel}
+                      </span>
+                    </div>
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Y domain</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.yRangeLabel}
+                      </span>
+                    </div>
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Z range</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.zRangeLabel}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+
+            <AnalysisSection
+              title="Grid & Sampling"
+              icon={<Activity size={14} />}
+              emptyLabel="Grid dimensions and sample counts will appear after graphing."
+            >
+              {activeSurface3DData && surface3DSummary ? (
+                <div className="analysis-card-stack">
+                  {!surface3DSummary.isComplete && (
+                    <div className="analysis-notice analysis-notice--warn">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      <div>
+                        <div className="analysis-notice-title">
+                          {surface3DSummary.statusLabel}
+                        </div>
+                        {surface3DSummary.stopReasons.length > 0 && (
+                          <div className="analysis-subnote">
+                            {surface3DSummary.stopReasons.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  <div className="analysis-value-box">
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Grid dimensions</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.gridLabel}
+                      </span>
+                    </div>
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Valid samples</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.finitePoints} / {surface3DSummary.totalPoints}
+                      </span>
+                    </div>
+                    <div className="analysis-list-row">
+                      <span className="analysis-subnote">Missing samples</span>
+                      <span className="analysis-mono-value">
+                        {surface3DSummary.nullPoints}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : undefined}
+            </AnalysisSection>
+          </>
+        ) : isPolar ? (
           <>
             <AnalysisSection
               title="Polar Domain"

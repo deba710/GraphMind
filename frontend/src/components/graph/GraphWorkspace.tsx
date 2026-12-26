@@ -8,7 +8,15 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { Theme } from '../../hooks/useTheme'
 import type {
   BackendConnectionPhase,
@@ -18,8 +26,10 @@ import type {
   GraphViewOptions,
   PolarInputProps,
   SamplingConfig,
+  Surface3DInputProps,
   ValidatedEquation,
 } from '../../types/workspace'
+import { isSurface3DAnalysisStale } from '../../utils/surface3dState'
 import {
   areFiniteOrderedBounds,
   buildDiscontinuityShapes,
@@ -53,6 +63,8 @@ import {
   type ViewportRange,
 } from './PlotlyCanvas'
 
+const Surface3DCanvas = lazy(() => import('./Surface3DCanvas'))
+
 interface GraphWorkspaceProps {
   theme: Theme
   graphMode?: GraphMode
@@ -63,6 +75,7 @@ interface GraphWorkspaceProps {
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
   polar?: PolarInputProps
+  surface3d?: Surface3DInputProps
   connectionPhase: BackendConnectionPhase
   isPlotting: boolean
   hasRetryableError: boolean
@@ -114,6 +127,7 @@ export function GraphWorkspace({
   piecewise,
   inequality,
   polar,
+  surface3d,
   connectionPhase,
   isPlotting,
   hasRetryableError,
@@ -132,6 +146,7 @@ export function GraphWorkspace({
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
   const isPolar = graphMode === 'polar' && Boolean(polar)
+  const isSurface3D = graphMode === 'surface3d' && Boolean(surface3d)
   const plotlyCanvasRef = useRef<PlotlyCanvasHandle>(null)
   const plotGridRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportRange | null>(null)
@@ -539,6 +554,20 @@ export function GraphWorkspace({
     ],
   )
 
+  const isSurface3DStale = useMemo(() => {
+    if (!isSurface3D || !surface3d) return false
+    return isSurface3DAnalysisStale({
+      plotState: surface3d.plotState,
+      expression: surface3d.expression,
+      bounds: surface3d.bounds,
+      isXIntervalValid: surface3d.xValidation.isValid,
+      isYIntervalValid: surface3d.yValidation.isValid,
+      nx: surface3d.nx,
+      ny: surface3d.ny,
+      isGridValid: surface3d.gridValidation.isValid,
+    })
+  }, [isSurface3D, surface3d])
+
   const yTicks = [10, 5, 0, -5, -10]
 
   const activeXRange = hasActivePlot && viewport ? viewport.xRange : defaultXRange
@@ -549,53 +578,59 @@ export function GraphWorkspace({
       <div className="graph-toolbar">
         <div>
           <p className="eyebrow">
-            {isPolar
-              ? 'Polar workspace'
-              : isPiecewise
-                ? 'Piecewise workspace'
-              : isInequality
-                ? 'Inequality workspace'
-                : isImplicit
-                  ? 'Implicit workspace'
-                  : isParametric
-                    ? 'Parametric workspace'
-                    : 'Cartesian workspace'}
+            {isSurface3D
+              ? '3D Surface workspace'
+              : isPolar
+                ? 'Polar workspace'
+                : isPiecewise
+                  ? 'Piecewise workspace'
+                  : isInequality
+                    ? 'Inequality workspace'
+                    : isImplicit
+                      ? 'Implicit workspace'
+                      : isParametric
+                        ? 'Parametric workspace'
+                        : 'Cartesian workspace'}
           </p>
           <h2>Graph</h2>
         </div>
 
         <div className="graph-toolbar-actions">
-          <button
-            className="icon-button"
-            type="button"
-            disabled={!hasActivePlot}
-            aria-label="Zoom in"
-            title={hasActivePlot ? 'Zoom in' : 'Available after plotting'}
-            onClick={() => plotlyCanvasRef.current?.zoomBy(0.75)}
-          >
-            <ZoomIn size={16} />
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            disabled={!hasActivePlot}
-            aria-label="Zoom out"
-            title={hasActivePlot ? 'Zoom out' : 'Available after plotting'}
-            onClick={() => plotlyCanvasRef.current?.zoomBy(1.35)}
-          >
-            <ZoomOut size={16} />
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            disabled={!hasActivePlot}
-            aria-label="Reset viewport"
-            title={hasActivePlot ? 'Reset viewport' : 'Available after plotting'}
-            onClick={() => plotlyCanvasRef.current?.resetView()}
-          >
-            <RotateCcw size={15} />
-          </button>
-          <span className="toolbar-separator" aria-hidden="true" />
+          {!isSurface3D && (
+            <>
+              <button
+                className="icon-button"
+                type="button"
+                disabled={!hasActivePlot}
+                aria-label="Zoom in"
+                title={hasActivePlot ? 'Zoom in' : 'Available after plotting'}
+                onClick={() => plotlyCanvasRef.current?.zoomBy(0.75)}
+              >
+                <ZoomIn size={16} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                disabled={!hasActivePlot}
+                aria-label="Zoom out"
+                title={hasActivePlot ? 'Zoom out' : 'Available after plotting'}
+                onClick={() => plotlyCanvasRef.current?.zoomBy(1.35)}
+              >
+                <ZoomOut size={16} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                disabled={!hasActivePlot}
+                aria-label="Reset viewport"
+                title={hasActivePlot ? 'Reset viewport' : 'Available after plotting'}
+                onClick={() => plotlyCanvasRef.current?.resetView()}
+              >
+                <RotateCcw size={15} />
+              </button>
+              <span className="toolbar-separator" aria-hidden="true" />
+            </>
+          )}
           <button
             className="icon-button"
             type="button"
@@ -608,8 +643,44 @@ export function GraphWorkspace({
         </div>
       </div>
 
-      <div className={`graph-stage ${hasActivePlot ? 'graph-stage--plotted' : ''}`}>
-        {!hasActivePlot && viewOptions.showAxes && (
+      <div
+        className={`graph-stage ${isSurface3D || hasActivePlot ? 'graph-stage--plotted' : ''}`}
+      >
+        {isSurface3D && surface3d ? (
+          <div
+            id="graph-plot-surface"
+            className="plot-surface-slot"
+            data-plot-engine="three"
+          >
+            <Suspense
+              fallback={
+                <div className="graph-empty-state">
+                  <Loader2 size={20} className="spin-icon" />
+                  <p>Loading 3D renderer...</p>
+                </div>
+              }
+            >
+              <Surface3DCanvas
+                data={surface3d.plotState.data}
+                renderMode={surface3d.renderMode}
+                normalizeZScale={surface3d.normalizeZScale}
+                theme={theme}
+                isLoading={isPlotting}
+                connectionPhase={connectionPhase}
+                error={
+                  surface3d.plotState.status === 'error'
+                    ? surface3d.plotState.error
+                    : null
+                }
+                isStale={isSurface3DStale}
+                hasExpression={surface3d.expression.trim().length > 0}
+                onRetry={hasRetryableError ? onRetry : undefined}
+              />
+            </Suspense>
+          </div>
+        ) : (
+          <>
+            {!hasActivePlot && viewOptions.showAxes && (
           <>
             <div className="axis-label axis-label-y" aria-hidden="true">
               <MathText tex="y" />
@@ -768,18 +839,42 @@ export function GraphWorkspace({
             </div>
           )}
         </div>
+          </>
+        )}
       </div>
 
       <div className="graph-status">
         <span className="status-indicator">
           <span
-            className={`status-dot ${plotErrors.length > 0 ? 'status-dot--error' : ''}`}
+            className={`status-dot ${(isSurface3D ? surface3d?.plotState.status === 'error' : plotErrors.length > 0) ? 'status-dot--error' : ''}`}
             aria-hidden="true"
           />
           <span>{statusMessage}</span>
         </span>
         <span className="status-divider" />
-        {isParametric && (
+        {isSurface3D && surface3d ? (
+          <>
+            <span>
+              x:{' '}
+              {surface3d.xValidation.isValid
+                ? `${formatRangeValue(surface3d.bounds.xMin)} to ${formatRangeValue(surface3d.bounds.xMax)}`
+                : 'invalid'}
+            </span>
+            <span className="status-divider" />
+            <span>
+              y:{' '}
+              {surface3d.yValidation.isValid
+                ? `${formatRangeValue(surface3d.bounds.yMin)} to ${formatRangeValue(surface3d.bounds.yMax)}`
+                : 'invalid'}
+            </span>
+            <span className="status-divider" />
+            <span>
+              {surface3d.nx}×{surface3d.ny} grid · {surface3d.renderMode}
+            </span>
+          </>
+        ) : (
+          <>
+            {isParametric && (
           <>
             <span>
               t:{' '}
@@ -821,6 +916,8 @@ export function GraphWorkspace({
         <span>
           {sampling.points} pts · {sampling.adaptive ? 'Adaptive' : 'Uniform'}
         </span>
+          </>
+        )}
       </div>
     </div>
   )

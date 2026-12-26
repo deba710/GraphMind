@@ -10,6 +10,7 @@ import type {
   PolarDiscontinuity,
   PolarResponsePayload,
 } from '../services/graphTypes'
+import type { ExplicitSurface3DResponse } from '../services/surface3dTypes'
 import type {
   DiscontinuityAnalysisMetadata,
   DiscontinuityResult,
@@ -1135,5 +1136,55 @@ export function formatPolarSummary(
         ? `${formatNumericValue(minR)} to ${formatNumericValue(maxR)}`
         : 'No finite samples',
     isComplete,
+  }
+}
+
+export interface FormattedSurface3DSummary {
+  expression: string
+  normalizedExpression: string
+  xRangeLabel: string
+  yRangeLabel: string
+  zRangeLabel: string
+  gridLabel: string
+  finitePoints: number
+  nullPoints: number
+  totalPoints: number
+  isComplete: boolean
+  statusLabel: string
+  stopReasons: string[]
+}
+
+export function formatSurface3DSummary(
+  data: ExplicitSurface3DResponse,
+): FormattedSurface3DSummary {
+  const { bounds, nx, ny, metadata } = data
+  const xRangeLabel = `[${formatNumericValue(bounds.x_min)}, ${formatNumericValue(bounds.x_max)}]`
+  const yRangeLabel = `[${formatNumericValue(bounds.y_min)}, ${formatNumericValue(bounds.y_max)}]`
+  const zRangeLabel =
+    bounds.z_min !== null && bounds.z_max !== null
+      ? `[${formatNumericValue(bounds.z_min)}, ${formatNumericValue(bounds.z_max)}]`
+      : 'All undefined'
+
+  const totalPoints = nx * ny
+  const isComplete = Boolean(metadata.is_complete) && !metadata.budget_exhausted
+  const statusLabel = isComplete
+    ? 'Complete'
+    : metadata.stop_reasons.includes('float32_out_of_range_masked_to_null')
+      ? 'Masked for Float32 range'
+      : 'Incomplete'
+
+  return {
+    expression: data.expression,
+    normalizedExpression: data.normalized_expression,
+    xRangeLabel,
+    yRangeLabel,
+    zRangeLabel,
+    gridLabel: `${nx} × ${ny}`,
+    finitePoints: metadata.finite_points,
+    nullPoints: metadata.null_points,
+    totalPoints,
+    isComplete,
+    statusLabel,
+    stopReasons: metadata.stop_reasons,
   }
 }

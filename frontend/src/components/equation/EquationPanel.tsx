@@ -14,6 +14,8 @@ import type {
   PiecewisePlotState,
   PolarInputProps,
   SamplingConfig,
+  Surface3DInputProps,
+  Surface3DRenderMode,
   ValidatedEquation,
   ValidatedInequalityCondition,
   ValidatedPiecewiseBranch,
@@ -27,6 +29,7 @@ import { IntervalControls } from './IntervalControls'
 import { ParametricEditor } from './ParametricEditor'
 import { PiecewiseEditor } from './PiecewiseEditor'
 import { PolarEditor } from './PolarEditor'
+import { Surface3DEditor } from './Surface3DEditor'
 
 export interface PiecewiseInputProps {
   branches: ValidatedPiecewiseBranch[]
@@ -103,6 +106,7 @@ interface EquationPanelProps {
   piecewise?: PiecewiseInputProps
   inequality?: InequalityInputProps
   polar?: PolarInputProps
+  surface3d?: Surface3DInputProps
   sampling: SamplingConfig
   hasNonEmptyEquation: boolean
   hasInvalidEquation: boolean
@@ -133,6 +137,7 @@ export function EquationPanel({
   piecewise,
   inequality,
   polar,
+  surface3d,
   sampling,
   hasNonEmptyEquation,
   hasInvalidEquation,
@@ -155,8 +160,9 @@ export function EquationPanel({
   const isPiecewise = graphMode === 'piecewise' && Boolean(piecewise)
   const isInequality = graphMode === 'inequality' && Boolean(inequality)
   const isPolar = graphMode === 'polar' && Boolean(polar)
+  const isSurface3D = graphMode === 'surface3d' && Boolean(surface3d)
   const isCartesian =
-    !isParametric && !isImplicit && !isPiecewise && !isInequality && !isPolar
+    !isParametric && !isImplicit && !isPiecewise && !isInequality && !isPolar && !isSurface3D
 
   const activeIntervalValidation =
     isPolar && polar
@@ -165,18 +171,27 @@ export function EquationPanel({
         ? parametric.tValidation
         : intervalValidation
   const hasInvalidBounds =
-    (isImplicit && implicit
-      ? !intervalValidation.isValid || !implicit.yValidation.isValid
-      : isInequality && inequality
-        ? !intervalValidation.isValid ||
-          !inequality.yValidation.isValid ||
-          !inequality.resolutionValidation.isValid
-        : !activeIntervalValidation.isValid)
+    (isSurface3D && surface3d
+      ? !surface3d.xValidation.isValid ||
+        !surface3d.yValidation.isValid ||
+        !surface3d.gridValidation.isValid
+      : isImplicit && implicit
+        ? !intervalValidation.isValid || !implicit.yValidation.isValid
+        : isInequality && inequality
+          ? !intervalValidation.isValid ||
+            !inequality.yValidation.isValid ||
+            !inequality.resolutionValidation.isValid
+          : !activeIntervalValidation.isValid)
 
   const canSubmitGraph =
     isPolar && polar
       ? polar.thetaValidation.isValid && polar.validation.status === 'valid'
-      : isPiecewise && piecewise
+      : isSurface3D && surface3d
+        ? surface3d.xValidation.isValid &&
+          surface3d.yValidation.isValid &&
+          surface3d.gridValidation.isValid &&
+          surface3d.validation.status === 'valid'
+        : isPiecewise && piecewise
       ? intervalValidation.isValid && piecewise.validation.isValid
       : isInequality && inequality
         ? intervalValidation.isValid &&
@@ -198,7 +213,11 @@ export function EquationPanel({
   const showOptionsOnMobile = isMobileOptionsOpen || hasInvalidBounds
 
   const intervalSummary =
-    isImplicit && implicit
+    isSurface3D && surface3d
+      ? !hasInvalidBounds
+        ? `[${surface3d.xValidation.xMin}, ${surface3d.xValidation.xMax}] × [${surface3d.yValidation.xMin}, ${surface3d.yValidation.xMax}]`
+        : 'Invalid bounds'
+      : isImplicit && implicit
       ? !hasInvalidBounds
         ? `[${intervalValidation.xMin}, ${intervalValidation.xMax}] × [${implicit.yValidation.xMin}, ${implicit.yValidation.xMax}]`
         : 'Invalid bounds'
@@ -281,9 +300,25 @@ export function EquationPanel({
         >
           Polar
         </button>
+        <button
+          type="button"
+          className={`mode-selector-button ${isSurface3D ? 'mode-selector-button--active' : ''}`}
+          aria-pressed={isSurface3D}
+          onClick={() => onChangeGraphMode('surface3d')}
+        >
+          3D
+        </button>
       </div>
 
-      {isPolar && polar ? (
+      {isSurface3D && surface3d ? (
+        <Surface3DEditor
+          expression={surface3d.expression}
+          validation={surface3d.validation}
+          plotState={surface3d.plotState}
+          onChangeExpression={surface3d.onChangeExpression}
+          onSubmit={onGraphAction}
+        />
+      ) : isPolar && polar ? (
         <PolarEditor
           expression={polar.expression}
           validation={polar.validation}
@@ -353,14 +388,16 @@ export function EquationPanel({
       >
         <span className="mobile-options-summary">
           <strong>
-            {isImplicit || isInequality
+            {isSurface3D || isImplicit || isInequality
               ? 'Bounds & Resolution'
               : isParametric || isPolar
                 ? 'Parameter & Sampling'
                 : 'Interval & Sampling'}
           </strong>
           <span>
-            {isImplicit && implicit
+            {isSurface3D && surface3d
+              ? `${intervalSummary} · ${surface3d.nx}×${surface3d.ny}`
+              : isImplicit && implicit
               ? `${intervalSummary} · ${implicit.resolution}×${implicit.resolution}`
               : isInequality && inequality
                 ? `${intervalSummary} · ${inequality.resolution}×${inequality.resolution}`
@@ -376,7 +413,126 @@ export function EquationPanel({
       <div
         className={`equation-controls-group ${showOptionsOnMobile ? '' : 'equation-controls-group--mobile-collapsed'}`}
       >
-        {isInequality && inequality ? (
+        {isSurface3D && surface3d ? (
+          <>
+            <IntervalControls
+              inputs={{
+                xMinInput: surface3d.xMinInput,
+                xMaxInput: surface3d.xMaxInput,
+              }}
+              validation={surface3d.xValidation}
+              heading="X bounds"
+              headingId="surface3d-x-bounds-heading"
+              minLabel="x min"
+              maxLabel="x max"
+              minAriaLabel="3D x minimum"
+              maxAriaLabel="3D x maximum"
+              onChangeXMin={surface3d.onUpdateXMin}
+              onChangeXMax={surface3d.onUpdateXMax}
+            />
+            <IntervalControls
+              inputs={{
+                xMinInput: surface3d.yMinInput,
+                xMaxInput: surface3d.yMaxInput,
+              }}
+              validation={surface3d.yValidation}
+              heading="Y bounds"
+              headingId="surface3d-y-bounds-heading"
+              minLabel="y min"
+              maxLabel="y max"
+              minAriaLabel="3D y minimum"
+              maxAriaLabel="3D y maximum"
+              onChangeXMin={surface3d.onUpdateYMin}
+              onChangeXMax={surface3d.onUpdateYMax}
+            />
+            <section
+              className="control-section"
+              aria-labelledby="surface3d-grid-heading"
+            >
+              <h2 id="surface3d-grid-heading">Grid &amp; display</h2>
+              <div className="sampling-row">
+                <label>
+                  <span>nx</span>
+                  <input
+                    type="number"
+                    value={surface3d.nx}
+                    min={2}
+                    max={500}
+                    step={1}
+                    aria-label="3D grid X samples"
+                    aria-invalid={
+                      Boolean(surface3d.gridValidation.nxError) ||
+                      Boolean(surface3d.gridValidation.productError)
+                    }
+                    onChange={(event) =>
+                      surface3d.onUpdateNx(Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>ny</span>
+                  <input
+                    type="number"
+                    value={surface3d.ny}
+                    min={2}
+                    max={500}
+                    step={1}
+                    aria-label="3D grid Y samples"
+                    aria-invalid={
+                      Boolean(surface3d.gridValidation.nyError) ||
+                      Boolean(surface3d.gridValidation.productError)
+                    }
+                    onChange={(event) =>
+                      surface3d.onUpdateNy(Number(event.target.value))
+                    }
+                  />
+                </label>
+              </div>
+              {!surface3d.gridValidation.isValid && (
+                <p className="equation-error" role="alert">
+                  <span>
+                    {surface3d.gridValidation.productError ??
+                      surface3d.gridValidation.nxError ??
+                      surface3d.gridValidation.nyError}
+                  </span>
+                </p>
+              )}
+              <div
+                className="mode-selector"
+                role="group"
+                aria-label="3D render mode"
+                style={{ marginTop: 10, marginBottom: 8 }}
+              >
+                {(
+                  [
+                    ['solid', 'Solid'],
+                    ['wireframe', 'Wireframe'],
+                    ['combined', 'Combined'],
+                  ] as [Surface3DRenderMode, string][]
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`mode-selector-button ${surface3d.renderMode === mode ? 'mode-selector-button--active' : ''}`}
+                    aria-pressed={surface3d.renderMode === mode}
+                    onClick={() => surface3d.onChangeRenderMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="toggle-row">
+                <span>Normalize Z scale</span>
+                <input
+                  type="checkbox"
+                  checked={surface3d.normalizeZScale}
+                  onChange={surface3d.onToggleNormalizeZScale}
+                  aria-label="Normalize Z scale"
+                />
+              </label>
+            </section>
+          </>
+        ) : isInequality && inequality ? (
           <>
             <IntervalControls
               inputs={intervalInputs}
