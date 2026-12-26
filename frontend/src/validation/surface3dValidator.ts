@@ -1,4 +1,5 @@
 import type { ExpressionValidationResult } from '../types/workspace'
+import { compileMathExpression } from '../utils/dynamicEvaluator.ts'
 import { validateImplicitSideSyntax } from './implicitValidator.ts'
 
 export const MAX_SURFACE3D_EXPRESSION_LENGTH = 500
@@ -280,6 +281,7 @@ function validateExplicitRhs(rhs: string): ExpressionValidationResult {
  */
 export function validateSurface3DExpressionSyntax(
   rawExpression: string,
+  options?: { allowTimeParameter?: boolean },
 ): ExpressionValidationResult {
   const trimmed = rawExpression.trim()
   if (!trimmed) {
@@ -291,6 +293,16 @@ export function validateSurface3DExpressionSyntax(
       status: 'invalid',
       message: `Expression exceeds maximum length of ${MAX_SURFACE3D_EXPRESSION_LENGTH} characters.`,
     }
+  }
+
+  if (options?.allowTimeParameter) {
+    const compiled = compileMathExpression(rawExpression, {
+      mode: 'surface3d',
+      allowTimeParameter: true,
+    })
+    return compiled.ok
+      ? { status: 'valid', message: null }
+      : { status: 'invalid', message: compiled.message }
   }
 
   if (trimmed.includes('=')) {

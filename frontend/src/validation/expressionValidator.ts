@@ -1,4 +1,5 @@
 import type { ExpressionValidationResult } from '../types/workspace'
+import { compileMathExpression } from '../utils/dynamicEvaluator.ts'
 
 const SUPPORTED_FUNCTIONS = new Set([
   'sin',
@@ -464,6 +465,7 @@ export function validateExpressionSyntax(
     variable?: ExpressionVariable
     allowAssignmentPrefix?: boolean
     maxLength?: number
+    allowTimeParameter?: boolean
   },
 ): ExpressionValidationResult {
   const variable: ExpressionVariable = options?.variable ?? 'x'
@@ -483,6 +485,21 @@ export function validateExpressionSyntax(
       status: 'invalid',
       message: `Equation exceeds maximum length of ${maxLength} characters.`,
     }
+  }
+
+  if (
+    options?.allowTimeParameter &&
+    variable === 'x' &&
+    allowAssignmentPrefix
+  ) {
+    const compiled = compileMathExpression(rawExpression, {
+      mode: 'cartesian',
+      allowTimeParameter: true,
+      maxLength: maxLength ?? Number.POSITIVE_INFINITY,
+    })
+    return compiled.ok
+      ? { status: 'valid', message: null }
+      : { status: 'invalid', message: compiled.message }
   }
 
   try {
