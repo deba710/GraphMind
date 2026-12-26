@@ -6,11 +6,18 @@ import type {
   InequalityConditionInput,
   PiecewiseBranchInput,
   SamplingConfig,
+  Surface3DRenderMode,
   ValidatedInequalityCondition,
   ValidatedPiecewiseBranch,
 } from '../types/workspace'
 import { validateExpressionSyntax } from '../validation/expressionValidator'
 import { validateImplicitExpressionSyntax } from '../validation/implicitValidator'
+import { validateSurface3DExpressionSyntax } from '../validation/surface3dValidator'
+import {
+  DEFAULT_SURFACE3D_NX,
+  DEFAULT_SURFACE3D_NY,
+  validateSurface3DGridDimensions,
+} from '../utils/surface3dState'
 import {
   DEFAULT_INEQUALITY_RESOLUTION,
   MAX_INEQUALITY_EXPRESSIONS,
@@ -34,6 +41,7 @@ import { useIntervalState } from './useIntervalState'
 import { useParametricPlot } from './useParametricPlot'
 import { usePiecewisePlot } from './usePiecewisePlot'
 import { usePolarPlot } from './usePolarPlot'
+import { useSurface3D } from './useSurface3D'
 
 function getConnectionPhaseLabel(phase: BackendConnectionPhase): string | null {
   switch (phase) {
@@ -188,6 +196,48 @@ export function useWorkspaceState() {
     showTicks: true,
   })
   const [isGraphExpanded, setIsGraphExpanded] = useState(false)
+
+  const [surface3dExpression, setSurface3dExpression] = useState('')
+  const surface3dXInterval = useIntervalState({
+    defaultMin: '-5',
+    defaultMax: '5',
+    minLabel: 'x min',
+    maxLabel: 'x max',
+  })
+  const surface3dYInterval = useIntervalState({
+    defaultMin: '-5',
+    defaultMax: '5',
+    minLabel: 'y min',
+    maxLabel: 'y max',
+  })
+  const [surface3dNx, setSurface3dNx] = useState(DEFAULT_SURFACE3D_NX)
+  const [surface3dNy, setSurface3dNy] = useState(DEFAULT_SURFACE3D_NY)
+  const [surface3dRenderMode, setSurface3dRenderMode] =
+    useState<Surface3DRenderMode>('combined')
+  const [surface3dNormalizeZScale, setSurface3dNormalizeZScale] = useState(true)
+
+  const surface3dValidation = useMemo(
+    () => validateSurface3DExpressionSyntax(surface3dExpression),
+    [surface3dExpression],
+  )
+  const surface3dBounds = useMemo(
+    () => ({
+      xMin: surface3dXInterval.displayInterval.xMin,
+      xMax: surface3dXInterval.displayInterval.xMax,
+      yMin: surface3dYInterval.displayInterval.xMin,
+      yMax: surface3dYInterval.displayInterval.xMax,
+    }),
+    [
+      surface3dXInterval.displayInterval.xMin,
+      surface3dXInterval.displayInterval.xMax,
+      surface3dYInterval.displayInterval.xMin,
+      surface3dYInterval.displayInterval.xMax,
+    ],
+  )
+  const surface3dGridValidation = useMemo(
+    () => validateSurface3DGridDimensions(surface3dNx, surface3dNy),
+    [surface3dNx, surface3dNy],
+  )
   const [validationNotice, setValidationNotice] = useState<string | null>(null)
 
   const graphPlot = useGraphPlot({
@@ -257,6 +307,17 @@ export function useWorkspaceState() {
     isActive: graphMode === 'polar',
   })
 
+  const surface3dPlot = useSurface3D({
+    expression: surface3dExpression,
+    isExpressionValid: surface3dValidation.status === 'valid',
+    bounds: surface3dBounds,
+    isXIntervalValid: surface3dXInterval.validation.isValid,
+    isYIntervalValid: surface3dYInterval.validation.isValid,
+    nx: surface3dNx,
+    ny: surface3dNy,
+    isActive: graphMode === 'surface3d',
+  })
+
   const updateExpression = (id: string, expression: string) => {
     equationState.updateExpression(id, expression)
     setValidationNotice(null)
@@ -305,6 +366,45 @@ export function useWorkspaceState() {
   const updateThetaMax = (value: string) => {
     thetaIntervalState.updateXMaxInput(value)
     setValidationNotice(null)
+  }
+
+  const updateSurface3dExpression = (value: string) => {
+    setSurface3dExpression(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dXMin = (value: string) => {
+    surface3dXInterval.updateXMinInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dXMax = (value: string) => {
+    surface3dXInterval.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dYMin = (value: string) => {
+    surface3dYInterval.updateXMinInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dYMax = (value: string) => {
+    surface3dYInterval.updateXMaxInput(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dNx = (value: number) => {
+    setSurface3dNx(value)
+    setValidationNotice(null)
+  }
+
+  const updateSurface3dNy = (value: number) => {
+    setSurface3dNy(value)
+    setValidationNotice(null)
+  }
+
+  const toggleSurface3dNormalizeZScale = () => {
+    setSurface3dNormalizeZScale((prev) => !prev)
   }
 
   const updateImplicitExpression = (value: string) => {
@@ -467,6 +567,15 @@ export function useWorkspaceState() {
     thetaIntervalState.resetInterval()
     polarPlot.resetPlot()
 
+    setSurface3dExpression('')
+    surface3dXInterval.resetInterval()
+    surface3dYInterval.resetInterval()
+    setSurface3dNx(DEFAULT_SURFACE3D_NX)
+    setSurface3dNy(DEFAULT_SURFACE3D_NY)
+    setSurface3dRenderMode('combined')
+    setSurface3dNormalizeZScale(true)
+    surface3dPlot.resetPlot()
+
     setSampling({ points: 500, adaptive: false })
     setValidationNotice(null)
   }
@@ -548,6 +657,36 @@ export function useWorkspaceState() {
       return
     }
 
+    if (graphMode === 'surface3d') {
+      if (
+        !surface3dXInterval.validation.isValid ||
+        !surface3dYInterval.validation.isValid
+      ) {
+        setValidationNotice('Fix the x and y viewing bounds before graphing')
+        return
+      }
+      if (!surface3dGridValidation.isValid) {
+        setValidationNotice(
+          surface3dGridValidation.productError ??
+            surface3dGridValidation.nxError ??
+            surface3dGridValidation.nyError ??
+            'Fix 3D grid dimensions before graphing',
+        )
+        return
+      }
+      if (surface3dValidation.status === 'empty') {
+        setValidationNotice('Enter a 3D surface expression first')
+        return
+      }
+      if (surface3dValidation.status === 'invalid') {
+        setValidationNotice('Fix 3D expression syntax errors before graphing')
+        return
+      }
+      setValidationNotice(null)
+      surface3dPlot.plotNow()
+      return
+    }
+
     if (graphMode === 'parametric') {
       if (!tIntervalState.validation.isValid) {
         setValidationNotice('Fix the t interval bounds before graphing')
@@ -605,7 +744,9 @@ export function useWorkspaceState() {
             ? parametricPlot.plotState.status === 'loading'
             : graphMode === 'polar'
               ? polarPlot.plotState.status === 'loading'
-              : isCartesianPlotting
+              : graphMode === 'surface3d'
+                ? surface3dPlot.plotState.status === 'loading'
+                : isCartesianPlotting
 
   const plotSummary = useMemo(() => {
     let plottedVisibleCount = 0
@@ -648,7 +789,9 @@ export function useWorkspaceState() {
             ? parametricPlot.connectionPhase
             : graphMode === 'polar'
               ? polarPlot.connectionPhase
-              : graphPlot.connectionPhase
+              : graphMode === 'surface3d'
+                ? surface3dPlot.connectionPhase
+                : graphPlot.connectionPhase
 
   const activeHasRetryableError =
     graphMode === 'piecewise'
@@ -676,7 +819,12 @@ export function useWorkspaceState() {
                   polarPlot.plotState.status === 'error' &&
                     polarPlot.plotState.retryable,
                 )
-              : plotSummary.hasRetryableError
+              : graphMode === 'surface3d'
+                ? Boolean(
+                    surface3dPlot.plotState.status === 'error' &&
+                      surface3dPlot.plotState.retryable,
+                  )
+                : plotSummary.hasRetryableError
 
   const statusMessage = useMemo(() => {
     if (validationNotice) return validationNotice
@@ -754,6 +902,23 @@ export function useWorkspaceState() {
       }
       return 'Ready'
     }
+    if (graphMode === 'surface3d') {
+      const sState = surface3dPlot.plotState
+      if (sState.status === 'error' && sState.error) {
+        if (surface3dPlot.connectionPhase === 'temporary_failure') {
+          return (
+            getConnectionPhaseLabel('temporary_failure') ??
+            sState.error ??
+            '3D surface request failed'
+          )
+        }
+        return sState.error
+      }
+      if (sState.status === 'success' && sState.data) {
+        return 'Plotted 3D surface'
+      }
+      return 'Ready'
+    }
     if (graphMode === 'parametric') {
       const pState = parametricPlot.plotState
       if (pState.status === 'error' && pState.error) {
@@ -803,6 +968,8 @@ export function useWorkspaceState() {
     parametricPlot.connectionPhase,
     polarPlot.plotState,
     polarPlot.connectionPhase,
+    surface3dPlot.plotState,
+    surface3dPlot.connectionPhase,
     graphPlot.connectionPhase,
     plotSummary,
   ])
@@ -822,6 +989,10 @@ export function useWorkspaceState() {
     }
     if (graphMode === 'polar') {
       polarPlot.plotNow()
+      return
+    }
+    if (graphMode === 'surface3d') {
+      surface3dPlot.plotNow()
       return
     }
     if (graphMode === 'parametric') {
@@ -917,6 +1088,35 @@ export function useWorkspaceState() {
       updateExpression: updatePolarExpression,
       updateThetaMin,
       updateThetaMax,
+    },
+    surface3d: {
+      expression: surface3dExpression,
+      validation: surface3dValidation,
+      xMinInput: surface3dXInterval.xMinInput,
+      xMaxInput: surface3dXInterval.xMaxInput,
+      xValidation: surface3dXInterval.validation,
+      displayXInterval: surface3dXInterval.displayInterval,
+      yMinInput: surface3dYInterval.xMinInput,
+      yMaxInput: surface3dYInterval.xMaxInput,
+      yValidation: surface3dYInterval.validation,
+      displayYInterval: surface3dYInterval.displayInterval,
+      bounds: surface3dBounds,
+      nx: surface3dNx,
+      ny: surface3dNy,
+      gridValidation: surface3dGridValidation,
+      renderMode: surface3dRenderMode,
+      normalizeZScale: surface3dNormalizeZScale,
+      plotState: surface3dPlot.plotState,
+      connectionPhase: surface3dPlot.connectionPhase,
+      updateExpression: updateSurface3dExpression,
+      updateXMin: updateSurface3dXMin,
+      updateXMax: updateSurface3dXMax,
+      updateYMin: updateSurface3dYMin,
+      updateYMax: updateSurface3dYMax,
+      updateNx: updateSurface3dNx,
+      updateNy: updateSurface3dNy,
+      setRenderMode: setSurface3dRenderMode,
+      toggleNormalizeZScale: toggleSurface3dNormalizeZScale,
     },
     sampling,
     viewOptions,
